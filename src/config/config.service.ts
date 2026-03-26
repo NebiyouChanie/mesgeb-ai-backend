@@ -1,0 +1,87 @@
+import { Injectable } from '@nestjs/common';
+
+@Injectable()
+export class AppConfigService {
+  // ─── LLM ───────────────────────────────────────────────────────────────────
+  get googleApiKey(): string | undefined {
+    return process.env.GOOGLE_API_KEY;
+  }
+
+  get openaiApiKey(): string | undefined {
+    return process.env.OPENAI_API_KEY;
+  }
+
+  get anthropicApiKey(): string | undefined {
+    return process.env.ANTHROPIC_API_KEY;
+  }
+
+  get ollamaBaseUrl(): string {
+    return process.env.OLLAMA_BASE_URL ?? 'http://localhost:11434';
+  }
+
+  get llmModel(): string {
+    return process.env.LLM_MODEL ?? 'gemini-2.0-flash';
+  }
+
+  get embeddingModel(): string {
+    return process.env.EMBEDDING_MODEL ?? 'text-embedding-004';
+  }
+
+  // ─── Weaviate ──────────────────────────────────────────────────────────────
+  get weaviateHost(): string {
+    return process.env.WEAVIATE_HOST ?? 'localhost';
+  }
+
+  get weaviatePort(): number {
+    return parseInt(process.env.WEAVIATE_PORT ?? '8080', 10);
+  }
+
+  // ─── Pipeline ──────────────────────────────────────────────────────────────
+  get uploadDir(): string {
+    return process.env.UPLOAD_DIR ?? '/tmp/knowledge-mvp-uploads';
+  }
+
+  get chunkSize(): number {
+    return parseInt(process.env.CHUNK_SIZE ?? '800', 10);
+  }
+
+  get chunkOverlap(): number {
+    return parseInt(process.env.CHUNK_OVERLAP ?? '150', 10);
+  }
+
+  get topKRetrieval(): number {
+    return parseInt(process.env.TOP_K_RETRIEVAL ?? '5', 10);
+  }
+
+  // ─── Extractors ────────────────────────────────────────────────────────────
+  get unstructuredApiKey(): string | undefined {
+    return process.env.UNSTRUCTURED_API_KEY;
+  }
+
+  get azureDocIntelEndpoint(): string | undefined {
+    return process.env.AZURE_DOC_INTEL_ENDPOINT;
+  }
+
+  get azureDocIntelKey(): string | undefined {
+    return process.env.AZURE_DOC_INTEL_KEY;
+  }
+
+  // ─── Validation ────────────────────────────────────────────────────────────
+  /**
+   * Call this on startup to fail fast if required config is missing.
+   */
+  validate(): void {
+    const hasAnyLlmKey =
+      this.googleApiKey ||
+      this.openaiApiKey ||
+      this.anthropicApiKey ||
+      this.ollamaBaseUrl;
+
+    if (!hasAnyLlmKey) {
+      throw new Error(
+        'No LLM provider configured. Set at least one of: ' +
+        'GOOGLE_API_KEY, OPENAI_API_KEY, ANTHROPIC_API_KEY, or OLLAMA_BASE_URL',
+      );
+    }
+  }
+}
