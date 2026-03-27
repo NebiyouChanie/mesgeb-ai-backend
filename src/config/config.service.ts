@@ -20,11 +20,11 @@ export class AppConfigService {
   }
 
   get llmModel(): string {
-    return process.env.LLM_MODEL ?? 'gemini-2.0-flash';
+    return process.env.LLM_MODEL ?? 'gemma-3-4b';
   }
 
   get embeddingModel(): string {
-    return process.env.EMBEDDING_MODEL ?? 'text-embedding-004';
+    return process.env.EMBEDDING_MODEL ?? 'gemini-embedding-001';
   }
 
   // ─── Weaviate ──────────────────────────────────────────────────────────────

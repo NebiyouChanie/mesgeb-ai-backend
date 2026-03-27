@@ -1,10 +1,13 @@
 import { Module } from '@nestjs/common';
+import { ConfigModule } from '@nestjs/config';
 import { AppConfigModule } from './config/config.module';
-
-import { AppController } from './app.controller';
-import { AppService } from './app.service';
+import { SharedModule } from './shared/shared.module';
 
 @Module({
-  imports: [AppConfigModule],
+  imports: [
+    ConfigModule.forRoot({ isGlobal: true }), // loads .env into process.env
+    AppConfigModule,
+    SharedModule,
+  ],
 })
 export class AppModule {}
