@@ -3,6 +3,7 @@ import { ConfigModule } from '@nestjs/config';
 import { AppConfigModule } from './config/config.module';
 import { SharedModule } from './shared/shared.module';
 import { VectorstoreModule } from './vectorstore/vectorstore.module';
+import { IngestionModule } from './ingestion/ingestion.module';
 
 @Module({
   imports: [
@@ -10,6 +11,7 @@ import { VectorstoreModule } from './vectorstore/vectorstore.module';
     AppConfigModule,
     SharedModule,
     VectorstoreModule,
+    IngestionModule,
   ],
 })
 export class AppModule {}
