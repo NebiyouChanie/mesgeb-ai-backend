@@ -2,12 +2,14 @@ import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { AppConfigModule } from './config/config.module';
 import { SharedModule } from './shared/shared.module';
+import { VectorstoreModule } from './vectorstore/vectorstore.module';
 
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }), // loads .env into process.env
     AppConfigModule,
     SharedModule,
+    VectorstoreModule,
   ],
 })
 export class AppModule {}
