@@ -1,4 +1,6 @@
 import { Module } from '@nestjs/common';
+import { MulterModule } from '@nestjs/platform-express';
+import { IngestionController } from './ingestion.controller';
 import { IngestionService } from './ingestion.service';
 import { CleanerService } from './cleaner.service';
 import { ChunkerService } from './chunker.service';
@@ -10,7 +12,8 @@ import { SharedModule } from '../shared/shared.module';
 import { VectorstoreModule } from '../vectorstore/vectorstore.module';
 
 @Module({
-  imports: [SharedModule, VectorstoreModule],
+  imports: [SharedModule, VectorstoreModule, MulterModule],
+  controllers: [IngestionController],
   providers: [
     IngestionService,
     CleanerService,
