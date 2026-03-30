@@ -1,0 +1,29 @@
+import { WeaviateService } from '../../../vectorstore/weaviate.service';
+import { AppConfigService } from '../../../config/config.service';
+import { AgentState, RetrievedChunk } from '../state';
+
+/**
+ * Searches Weaviate using the question vector.
+ * Returns the top-K most similar chunks.
+ */
+export function createRetrieveNode(
+  weaviateService: WeaviateService,
+  config: AppConfigService,
+) {
+  return async (state: AgentState): Promise<Partial<AgentState>> => {
+    const results = await weaviateService.search(
+      state.questionVector,
+      config.topKRetrieval,
+      state.docId,
+    );
+
+    const retrievedChunks: RetrievedChunk[] = results.map((r) => ({
+      content:    r.chunk.content,
+      filename:   r.chunk.filename,
+      pageNumber: r.chunk.pageNumber,
+      score:      r.score,
+    }));
+
+    return { retrievedChunks };
+  };
+}
