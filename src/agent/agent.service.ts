@@ -3,6 +3,8 @@ import { LangchainService } from '../shared/llm/langchain.service';
 import { EmbeddingService } from '../shared/llm/embedding.service';
 import { WeaviateService } from '../vectorstore/weaviate.service';
 import { AppConfigService } from '../config/config.service';
+import { DocumentAccessService } from '../documents/document-access.service';
+import { AuthInfo } from '../auth/auth.types';
 import { buildAgentGraph } from './graph/graph';
 import { AgentState, AnswerSource } from './graph/state';
 
@@ -21,6 +23,7 @@ export class AgentService implements OnModuleInit {
     private readonly embeddingService: EmbeddingService,
     private readonly weaviateService: WeaviateService,
     private readonly config: AppConfigService,
+    private readonly documentAccess: DocumentAccessService,
   ) {}
 
   onModuleInit(): void {
@@ -33,8 +36,10 @@ export class AgentService implements OnModuleInit {
     this.logger.log('RAG agent graph compiled and ready');
   }
 
-  async chat(question: string, docId?: string): Promise<ChatResult> {
-    this.logger.log(`Processing question: "${question}"`);
+  async chat(question: string, auth: AuthInfo, docId?: string): Promise<ChatResult> {
+    this.logger.log(`Processing question: "${question}" for user: ${auth.userId}`);
+
+    const allowedFileIds = await this.documentAccess.getAllowedFileIds(auth.role);
 
     const initialState: AgentState = {
       question,
@@ -44,6 +49,7 @@ export class AgentService implements OnModuleInit {
       answer: '',
       sources: [],
       retryCount: 0,
+      allowedFileIds,
       docId,
     };
 

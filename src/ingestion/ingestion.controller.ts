@@ -1,4 +1,5 @@
 import {
+  Body,
   Controller,
   Post,
   UploadedFile,
@@ -13,6 +14,8 @@ import * as fs from 'fs';
 import { v4 as uuidv4 } from 'uuid';
 import { IngestionService } from './ingestion.service';
 import { IngestResponseDto } from './dto/ingest-response.dto';
+import { GetAuth } from '../auth/get-auth.decorator';
+import type { AuthInfo } from '../auth/auth.types';
 
 @Controller('ingest')
 export class IngestionController {
@@ -54,16 +57,30 @@ export class IngestionController {
       },
     }),
   )
-  async ingest(@UploadedFile() file: Express.Multer.File): Promise<IngestResponseDto> {
+  async ingest(
+    @GetAuth() auth: AuthInfo,
+    @UploadedFile() file: Express.Multer.File,
+    @Body('allowedRoles') allowedRolesRaw?: string,
+    @Body('isPublic') isPublicRaw?: string,
+  ): Promise<IngestResponseDto> {
     if (!file) {
       throw new BadRequestException(
         'No file provided. Send file as multipart/form-data with field name "file"',
       );
     }
 
+    const allowedRoles = allowedRolesRaw ? allowedRolesRaw.split(',').map((r) => r.trim()) : [auth.role];
+    const isPublic = isPublicRaw === 'true';
+
     this.logger.log(`Received file: ${file.originalname} (${file.size} bytes)`);
 
-    const result = await this.ingestionService.ingest(file.path, file.originalname);
+    const result = await this.ingestionService.ingest(
+      file.path,
+      file.originalname,
+      auth,
+      allowedRoles,
+      isPublic,
+    );
 
     return {
       ...result,

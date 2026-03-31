@@ -25,6 +25,7 @@ async function test() {
   const results = await weaviate.search(
     Array(768).fill(0).map(() => Math.random() - 0.5),
     3,
+    ['test-doc-001'],
   );
   console.log('Search results count:', results.length);
   if (results[0]) {

@@ -112,13 +112,18 @@ export class WeaviateService implements OnModuleInit {
 
   /**
    * Searches for the most similar chunks to the given query vector.
-   * Optionally filters by docId to search within a specific document.
+   * allowedFileIds restricts results to documents the user may access.
+   * Optionally filters further by a specific docId.
    */
   async search(
     queryVector: number[],
     topK: number,
+    allowedFileIds: string[],
     docId?: string,
   ): Promise<SearchResult[]> {
+    // No accessible files → return nothing immediately
+    if (allowedFileIds.length === 0) return [];
+
     let query = this.client.graphql
       .get()
       .withClassName(COLLECTION_NAME)
@@ -126,13 +131,30 @@ export class WeaviateService implements OnModuleInit {
       .withLimit(topK)
       .withFields('docId filename content pageNumber chunkIndex extractor _additional { certainty }');
 
-    // If docId is provided, filter to only that document's chunks
+    // Build the access-control filter
+    const accessFilter =
+      allowedFileIds.length === 1
+        ? { path: ['docId'], operator: 'Equal' as const, valueText: allowedFileIds[0] }
+        : {
+            operator: 'Or' as const,
+            operands: allowedFileIds.map((id) => ({
+              path: ['docId'],
+              operator: 'Equal' as const,
+              valueText: id,
+            })),
+          };
+
     if (docId) {
+      // Intersect: must be in allowedFileIds AND match the requested docId
       query = query.withWhere({
-        path: ['docId'],
-        operator: 'Equal',
-        valueText: docId,
+        operator: 'And' as const,
+        operands: [
+          accessFilter,
+          { path: ['docId'], operator: 'Equal' as const, valueText: docId },
+        ],
       });
+    } else {
+      query = query.withWhere(accessFilter);
     }
 
     const result = await query.do();

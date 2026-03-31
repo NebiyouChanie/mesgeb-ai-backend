@@ -7,6 +7,8 @@ import { CleanerService } from './cleaner.service';
 import { ChunkerService } from './chunker.service';
 import { EmbedderService } from './embedder.service';
 import { WeaviateService } from '../vectorstore/weaviate.service';
+import { DocumentAccessService } from '../documents/document-access.service';
+import { AuthInfo } from '../auth/auth.types';
 
 export interface IngestResult {
   docId: string;
@@ -26,13 +28,20 @@ export class IngestionService {
     private readonly chunker: ChunkerService,
     private readonly embedder: EmbedderService,
     private readonly weaviate: WeaviateService,
+    private readonly documentAccess: DocumentAccessService,
   ) {}
 
   /**
    * Full ingestion pipeline:
-   * file → extract → clean → chunk → embed → store
+   * file → extract → clean → chunk → embed → store → set access
    */
-  async ingest(filePath: string, originalFilename: string): Promise<IngestResult> {
+  async ingest(
+    filePath: string,
+    originalFilename: string,
+    auth: AuthInfo,
+    allowedRoles: string[],
+    isPublic = false,
+  ): Promise<IngestResult> {
     const docId = uuidv4();
     const mimeType = this.getMimeType(filePath);
 
@@ -78,6 +87,9 @@ export class IngestionService {
         vector: chunk.vector,
       })),
     );
+
+    // ── Step 6: Set access ───────────────────────────────────────────────────
+    await this.documentAccess.setAccess(docId, allowedRoles, isPublic);
 
     // ── Cleanup: delete temp file ────────────────────────────────────────────
     fs.unlinkSync(filePath);

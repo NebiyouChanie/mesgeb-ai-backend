@@ -2,6 +2,8 @@ import { Body, Controller, Post, Logger } from '@nestjs/common';
 import { AgentService } from './agent.service';
 import { ChatRequestDto } from './dto/chat-request.dto';
 import { ChatResponseDto } from './dto/chat-response.dto';
+import { GetAuth } from '../auth/get-auth.decorator';
+import type { AuthInfo } from '../auth/auth.types';
 
 @Controller('chat')
 export class AgentController {
@@ -10,8 +12,11 @@ export class AgentController {
   constructor(private readonly agentService: AgentService) {}
 
   @Post()
-  async chat(@Body() body: ChatRequestDto): Promise<ChatResponseDto> {
-    this.logger.log(`Chat request: "${body.question}"`);
-    return this.agentService.chat(body.question, body.docId);
+  async chat(
+    @GetAuth() auth: AuthInfo,
+    @Body() body: ChatRequestDto,
+  ): Promise<ChatResponseDto> {
+    this.logger.log(`Chat request from ${auth.userId}: "${body.question}"`);
+    return this.agentService.chat(body.question, auth, body.docId);
   }
 }

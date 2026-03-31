@@ -3,9 +3,10 @@ import { AgentService } from './agent.service';
 import { AgentController } from './agent.controller';
 import { SharedModule } from '../shared/shared.module';
 import { VectorstoreModule } from '../vectorstore/vectorstore.module';
+import { DocumentsModule } from '../documents/documents.module';
 
 @Module({
-  imports: [SharedModule, VectorstoreModule],
+  imports: [SharedModule, VectorstoreModule, DocumentsModule],
   controllers: [AgentController],
   providers: [AgentService],
   exports: [AgentService],

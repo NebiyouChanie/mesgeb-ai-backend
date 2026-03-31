@@ -36,6 +36,7 @@ export function buildAgentGraph(
       answer:            { value: (x, y) => y ?? x, default: () => '' },
       sources:           { value: (x, y) => y ?? x, default: () => [] },
       retryCount:        { value: (x, y) => y ?? x, default: () => 0 },
+      allowedFileIds:    { value: (x, y) => y ?? x, default: () => [] },
       docId:             { value: (x, y) => y ?? x, default: () => undefined },
     },
   })

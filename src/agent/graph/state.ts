@@ -26,6 +26,9 @@ export interface AgentState {
   /** How many times we have retried retrieval */
   retryCount: number;
 
+  /** File IDs this user is allowed to access (resolved from document_access table) */
+  allowedFileIds: string[];
+
   /** Optional: filter search to a specific document */
   docId?: string;
 }

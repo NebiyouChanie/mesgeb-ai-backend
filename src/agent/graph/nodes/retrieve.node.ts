@@ -14,6 +14,7 @@ export function createRetrieveNode(
     const results = await weaviateService.search(
       state.questionVector,
       config.topKRetrieval,
+      state.allowedFileIds,
       state.docId,
     );
 
