@@ -228,3 +228,304 @@
   - Retry + checkpoints because production systems fail and you can't lose a partially-ingested 200-page document
 
   For your MVP, these are intentionally excluded. The core data flow is identical.
+
+
+
+
+
+
+
+
+
+
+  langrapg
+
+   ---
+  LangGraph RAG Agent Comparison
+
+  Overview
+
+  ┌─────────────────────┬──────────────────────┬─────────────────────────────────────┐
+  │                     │ MVP (knowledge-mvp)  │      Murr Integration Platform      │
+  ├─────────────────────┼──────────────────────┼─────────────────────────────────────┤
+  │ Graph type          │ Single flat graph    │ Two nested graphs (outer + inner)   │
+  ├─────────────────────┼──────────────────────┼─────────────────────────────────────┤
+  │ RAG pattern         │ Fixed pipeline       │ ReAct agent loop                    │
+  ├─────────────────────┼──────────────────────┼─────────────────────────────────────┤
+  │ LLM calls per query │ 2 (grade + generate) │ 2–14+ (agent iterations + generate) │
+  ├─────────────────────┼──────────────────────┼─────────────────────────────────────┤
+  │ Agent has tools     │ No                   │ Yes — 8 tools                       │
+  ├─────────────────────┼──────────────────────┼─────────────────────────────────────┤
+  │ Conversation memory │ No                   │ Yes — DB-persisted across sessions  │
+  └─────────────────────┴──────────────────────┴─────────────────────────────────────┘
+
+  ---
+  1. Graph Architecture
+
+  MVP — One graph, four nodes, linear with one optional retry:
+
+  embed → retrieve → grade → generate → END
+                       ↑ retry (max 1) ↘
+
+  Murr — Two nested graphs:
+
+  [OUTER GRAPH]
+  START → Generalist → ExecutionNode ↔ Generalist → END
+                           │
+                           ▼
+                [INNER KNOWLEDGE GRAPH]
+                START → agent → tools → agent → ... → answerGeneration → END
+                           ↑___(loop up to 6 iterations)___↗
+
+  The Generalist is a separate LLM that acts as a router — it decides which assistant sub-graph to delegate to. The Knowledge Graph is the inner
+   RAG agent. Your MVP has no such routing layer.
+
+  ---
+  2. RAG Pattern — Pipeline vs ReAct
+
+  This is the biggest architectural difference.
+
+  MVP — Fixed pipeline:
+  The flow is always: embed → retrieve → grade → generate. Every step always runs. The agent has no agency over what to search for or when to
+  stop.
+
+  Murr — ReAct loop:
+  The agent decides what to do at each step. It can:
+  - Search multiple times with different queries
+  - Expand pages around a found chunk
+  - Scan an entire document
+  - List available documents first
+  - Ask the user a clarifying question
+  - Decide when it has enough information
+
+  Agent thinks: "I need to search for procurement limits"
+    → calls searchDocuments("procurement limits")
+  Agent thinks: "Results look partial, let me search page context"
+    → calls expandPages(chunkId)
+  Agent thinks: "I have enough, I'm ready to answer"
+    → calls readyToAnswer(isRelevant=true)
+    → graph routes to answerGeneration
+
+  The agent runs up to 6 iterations (maxIterations). On each iteration, the LLM sees all previous tool calls and results in its message history,
+   so it can reason about what it's already found.
+
+  ---
+  3. Agent State
+
+  MVP:
+  interface AgentState {
+    question: string;
+    questionVector: number[];
+    retrievedChunks: RetrievedChunk[];
+    chunksAreRelevant: boolean;
+    answer: string;
+    sources: AnswerSource[];
+    retryCount: number;
+    docId?: string;
+  }
+  8 fields. Simple. One question → one answer.
+
+  Murr:
+  interface AgentKnowledgeState {
+    messages: BaseMessage[];         // full conversation history
+    toolArgs: KnowledgeToolArgs;     // from Generalist
+    knowledgeSourceContext: ...;     // folders, tags, KC IDs
+    savedDocumentChunks: [...];      // agent's memory (max 25 chunks)
+    savedKnowledgeCollectionItems: [...]; // KC items in memory (max 10)
+    retrievalBuffer: RetrievalBuffer;    // latest search results (ephemeral)
+    availableDocuments: [...];       // from listAvailableDocuments tool
+    loopState: { currentIteration, maxIterations, toolCallHistory };
+    shouldGenerateAnswer: boolean;
+    shouldRetrySearch: boolean;
+    noInfoFound: boolean;
+    answerType: 'with_citations' | 'metadata_only' | null;
+    hitlQaPairs: HitlQaPair[];       // user clarifications via HITL
+    finalAnswer: string;
+    references: ChatReference[];
+    // + V2-ready CRAG fields: gradeResult, refinedQuery, subQueryResults
+  }
+  20+ fields. The savedDocumentChunks is particularly important — the agent explicitly decides what to save to its memory by calling
+  saveToMemory. It does not automatically use everything it retrieved.
+
+  ---
+  4. Retrieval
+
+  MVP:
+  // Pure vector search
+  weaviate.search(questionVector, topK=5, docId?)
+  // Returns flat DocumentChunk[]
+
+  Murr:
+  // Hybrid search (55% vector + 45% keyword)
+  collection.query.hybrid(query, { vector, alpha: 0.55, fusionType: 'RelativeScore', limit: limit * 3 })
+  // Returns ChildChunk[] → aggregated to ParentChunk[] (wider context)
+  // + optional parallel DatasyncRetrievalService search
+  // + optional Cohere reranking
+
+  Key differences:
+
+  ┌──────────────────┬──────────────────────┬───────────────────────────────────────────────────────────────┐
+  │                  │         MVP          │                             Murr                              │
+  ├──────────────────┼──────────────────────┼───────────────────────────────────────────────────────────────┤
+  │ Search type      │ Pure vector          │ Hybrid (vector + keyword)                                     │
+  ├──────────────────┼──────────────────────┼───────────────────────────────────────────────────────────────┤
+  │ Collection       │ Single DocumentChunk │ ChildChunkCollection → fetch ParentChunkCollection            │
+  ├──────────────────┼──────────────────────┼───────────────────────────────────────────────────────────────┤
+  │ Context width    │ Chunk only           │ Parent chunk (full page)                                      │
+  ├──────────────────┼──────────────────────┼───────────────────────────────────────────────────────────────┤
+  │ Parallel sources │ No                   │ Yes (tenant + datasync)                                       │
+  ├──────────────────┼──────────────────────┼───────────────────────────────────────────────────────────────┤
+  │ Reranking        │ No                   │ Yes (Cohere, optional)                                        │
+  ├──────────────────┼──────────────────────┼───────────────────────────────────────────────────────────────┤
+  │ Filtering        │ docId only           │ Tags, folders, fileIds, machineNames, isPublic, tenant access │
+  └──────────────────┴──────────────────────┴───────────────────────────────────────────────────────────────┘
+
+  Hybrid search is important: pure vector search misses exact keyword matches (e.g., product codes, serial numbers, people's names). Hybrid
+  catches both. alpha: 0.55 means 55% weight on vector similarity, 45% on keyword matching.
+
+  ---
+  5. Grading / Relevance Check
+
+  MVP — Explicit grade node:
+  LLM call → "relevant" or "not_relevant" → retry or proceed
+  Simple, always runs, binary output.
+
+  Murr — No active grade node. Instead, the agent uses a tool:
+  readyToAnswer({ isRelevant: false })  // → sets shouldRetrySearch=true → loops back to agent
+  readyToAnswer({ isRelevant: true })   // → routes to answerGeneration
+
+  The difference: in the MVP, a separate LLM call grades the retrieved chunks. In Murr, the same agent LLM that did the searching decides if it
+  has enough. It's implicit — the agent judges its own results through multi-turn reasoning, not a dedicated grader.
+
+  Murr's state has gradeResult and refinedQuery fields for an explicit CRAG grader (same idea as your MVP) — but they're marked "V2-ready" and
+  not yet active.
+
+  ---
+  6. Answer Generation
+
+  MVP:
+  // Simple: system prompt + all chunks as context
+  llm.invoke([
+    new SystemMessage(GENERATE_SYSTEM_PROMPT),
+    new HumanMessage(buildGenerateUserMessage(question, retrievedChunks))
+  ])
+  Plain text answer with sources[] array.
+
+  Murr:
+  // Citation chain loaded from Langfuse (remotely managed prompt)
+  buildCitationChain(systemPromptTemplate, llm)
+  // Context formatted as XML-like tags
+  buildKnowledgeContext(savedDocumentChunks, images, kcItems)
+  // <docChunk chunkIndex="0" fileName="..." pageNumbers="3,4">...</docChunk>
+
+  // LLM produces answer with inline citation markers: [doc_0], [kc_1], [img_2]
+  // Post-processed to HTML:
+  // [doc_0] → <sup class="sf-ref-chip" data-ref-type="doc" data-file-id="..." data-page-range="3">
+
+  Key differences:
+
+  ┌─────────────────┬──────────────────────────┬──────────────────────────────────────────────┐
+  │                 │           MVP            │                     Murr                     │
+  ├─────────────────┼──────────────────────────┼──────────────────────────────────────────────┤
+  │ Prompt source   │ Hardcoded in code        │ Loaded from Langfuse (remotely editable)     │
+  ├─────────────────┼──────────────────────────┼──────────────────────────────────────────────┤
+  │ Context format  │ Numbered excerpts        │ XML-like <docChunk> tags                     │
+  ├─────────────────┼──────────────────────────┼──────────────────────────────────────────────┤
+  │ Citation format │ Separate sources[] array │ Inline HTML <sup> tags in the answer text    │
+  ├─────────────────┼──────────────────────────┼──────────────────────────────────────────────┤
+  │ Image citations │ Not supported            │ [img_X] → data-ref-type="img"                │
+  ├─────────────────┼──────────────────────────┼──────────────────────────────────────────────┤
+  │ KC citations    │ Not supported            │ [kc_X] → links to knowledge collection items │
+  ├─────────────────┼──────────────────────────┼──────────────────────────────────────────────┤
+  │ HITL Q&A        │ Not supported            │ Appended to user message before generation   │
+  └─────────────────┴──────────────────────────┴──────────────────────────────────────────────┘
+
+  ---
+  7. Conversation Memory
+
+  MVP — Stateless. Every question starts fresh with no knowledge of previous questions.
+
+  Murr — Two levels:
+
+  1. Cross-session history — loaded from MySQL chat_log table at the start of every request. The Generalist sees the full conversation history
+  as messages: BaseMessage[].
+  2. Within-turn agent memory — savedDocumentChunks persists across the agent's internal iterations. The agent explicitly saves results it wants
+   to keep with the saveToMemory tool. Without calling saveToMemory, retrieved chunks stay in retrievalBuffer (ephemeral, overwritten on next
+  search). This is the agent managing its own working memory.
+
+  ---
+  8. Tools
+
+  MVP — No tools. Nodes are hardcoded steps.
+
+  Murr — 8 tools the agent can call in any order:
+
+  ┌─────────────────────────┬───────────────────────────────────────────────────────┐
+  │          Tool           │                     What it does                      │
+  ├─────────────────────────┼───────────────────────────────────────────────────────┤
+  │ searchDocuments         │ Hybrid search in tenant's document chunks             │
+  ├─────────────────────────┼───────────────────────────────────────────────────────┤
+  │ expandPages             │ Fetch pages adjacent to a found chunk                 │
+  ├─────────────────────────┼───────────────────────────────────────────────────────┤
+  │ searchWholeDocument     │ Scan every page of a specific file                    │
+  ├─────────────────────────┼───────────────────────────────────────────────────────┤
+  │ searchCollection_<name> │ Search a specific knowledge collection                │
+  ├─────────────────────────┼───────────────────────────────────────────────────────┤
+  │ listAvailableDocuments  │ Get list of all documents with metadata               │
+  ├─────────────────────────┼───────────────────────────────────────────────────────┤
+  │ saveToMemory            │ Move buffer results to persistent agent memory        │
+  ├─────────────────────────┼───────────────────────────────────────────────────────┤
+  │ readyToAnswer           │ Signal "I'm done researching, generate the answer"    │
+  ├─────────────────────────┼───────────────────────────────────────────────────────┤
+  │ askUser                 │ HITL — pause the graph and ask user for clarification │
+  └─────────────────────────┴───────────────────────────────────────────────────────┘
+
+  The askUser tool is notable — it pauses the LangGraph execution using a MySQL checkpointer, sends the question to the frontend via SSE, waits
+  for the user to respond, then resumes the graph from exactly where it stopped.
+
+  ---
+  9. Streaming
+
+  MVP — No streaming. Client waits for the full response.
+
+  Murr — Full SSE streaming via chatChain.stream(). Custom events emitted:
+  - STREAM_START — graph began
+  - BLOCK_DELTA — partial text token
+  - BLOCK_END — LLM finished generating
+  - REFERENCES — citation objects
+  - STREAM_END — everything done
+
+  The client sees the answer appear word by word, like ChatGPT.
+
+  ---
+  Summary
+
+  ┌─────────────────────┬───────────────────────┬────────────────────────────────────────────────┐
+  │       Feature       │          MVP          │                      Murr                      │
+  ├─────────────────────┼───────────────────────┼────────────────────────────────────────────────┤
+  │ Graph layers        │ 1 (single flat)       │ 2 (outer router + inner ReAct)                 │
+  ├─────────────────────┼───────────────────────┼────────────────────────────────────────────────┤
+  │ Search strategy     │ Vector only           │ Hybrid vector + keyword                        │
+  ├─────────────────────┼───────────────────────┼────────────────────────────────────────────────┤
+  │ Context width       │ Child chunk only      │ Parent chunk (full page)                       │
+  ├─────────────────────┼───────────────────────┼────────────────────────────────────────────────┤
+  │ Agent iterations    │ Max 2 (1 retry)       │ Max 6 (multi-tool reasoning)                   │
+  ├─────────────────────┼───────────────────────┼────────────────────────────────────────────────┤
+  │ Tools               │ None                  │ 8 tools                                        │
+  ├─────────────────────┼───────────────────────┼────────────────────────────────────────────────┤
+  │ Conversation memory │ None                  │ DB-persisted, multi-session                    │
+  ├─────────────────────┼───────────────────────┼────────────────────────────────────────────────┤
+  │ Grading             │ Explicit grade node   │ Implicit (agent self-judges via readyToAnswer) │
+  ├─────────────────────┼───────────────────────┼────────────────────────────────────────────────┤
+  │ Citations           │ Plain sources[] array │ Inline HTML <sup> tags in answer text          │
+  ├─────────────────────┼───────────────────────┼────────────────────────────────────────────────┤
+  │ Streaming           │ No                    │ Yes (SSE token streaming)                      │
+  ├─────────────────────┼───────────────────────┼────────────────────────────────────────────────┤
+  │ Prompt management   │ Hardcoded             │ Langfuse (remote, editable without deploy)     │
+  ├─────────────────────┼───────────────────────┼────────────────────────────────────────────────┤
+  │ HITL                │ No                    │ Yes (graph pause/resume via checkpointer)      │
+  └─────────────────────┴───────────────────────┴────────────────────────────────────────────────┘
+
+  Your MVP has the right skeleton — embed, retrieve, grade, generate. Murr has layered in everything that makes it production-grade: ReAct loop
+  for multi-step reasoning, hybrid search for better recall, parent chunks for wider context, streaming for UX, conversation memory for
+  multi-turn, and HITL for cases where the agent genuinely doesn't know what the user wants.

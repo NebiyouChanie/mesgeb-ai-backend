@@ -1,7 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import * as fs from 'fs';
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const pdfParse = require('pdf-parse');
+import { PDFParse } from 'pdf-parse';
 import { IExtractor, ExtractedPage } from './extractor.interface';
 
 @Injectable()
@@ -20,25 +19,14 @@ export class PdfExtractor implements IExtractor {
     this.logger.debug(`Extracting PDF: ${filePath}`);
 
     const buffer = fs.readFileSync(filePath);
-    const pages: ExtractedPage[] = [];
+    const parser = new PDFParse({ data: buffer });
+    const result = await parser.getText();
+    await parser.destroy();
 
-    // pdf-parse extracts the full text with a render callback per page
-    await pdfParse(buffer, {
-      pagerender: (pageData) => {
-        return pageData.getTextContent().then((textContent: any) => {
-          const pageText = textContent.items
-            .map((item: any) => item.str)
-            .join(' ');
-
-          pages.push({
-            pageNumber: pageData.pageIndex + 1,
-            content: pageText,
-          });
-
-          return pageText;
-        });
-      },
-    });
+    const pages: ExtractedPage[] = result.pages.map((p) => ({
+      pageNumber: p.num,
+      content: p.text,
+    }));
 
     this.logger.debug(`Extracted ${pages.length} pages from PDF`);
     return pages;

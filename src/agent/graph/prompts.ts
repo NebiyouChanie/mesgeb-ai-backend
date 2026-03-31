@@ -20,8 +20,8 @@ Do not explain. Do not add anything else. Just the single word.`;
  */
 export const GENERATE_SYSTEM_PROMPT = `You are a helpful knowledge assistant.
 
-You will be given a user question and a set of relevant document excerpts.
-Your task is to answer the question based ONLY on the provided excerpts.
+You will be given a user question and a set of relevant document sources.
+Your task is to answer the question based ONLY on the provided sources.
 
 Rules:
 1. Answer only from the provided context. Do not use outside knowledge.
@@ -42,7 +42,7 @@ export function buildGenerateUserMessage(
   const context = chunks
     .map(
       (c, i) =>
-        `[Excerpt ${i + 1}] From: ${c.filename}, Page ${c.pageNumber}\n${c.content}`,
+        `[Source ${i + 1}] From: ${c.filename}, Page ${c.pageNumber}\n${c.content}`,
     )
     .join('\n\n---\n\n');
 

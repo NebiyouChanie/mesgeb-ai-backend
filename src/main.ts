@@ -1,11 +1,13 @@
 import { NestFactory } from '@nestjs/core';
+import { NestExpressApplication } from '@nestjs/platform-express';
 import { ValidationPipe } from '@nestjs/common';
 import { AppModule } from './app.module';
 import { AppConfigService } from './config/config.service';
 import * as fs from 'fs';
+import * as path from 'path';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create<NestExpressApplication>(AppModule);
 
   app.useGlobalPipes(new ValidationPipe({ whitelist: true }));
 
@@ -15,6 +17,9 @@ async function bootstrap() {
 
   // Ensure upload directory exists
   fs.mkdirSync(config.uploadDir, { recursive: true });
+
+  app.enableCors();
+  app.useStaticAssets(path.join(process.cwd(), '..', 'frontend'));
 
   await app.listen(3000);
   console.log('Knowledge MVP running on http://localhost:3000');
