@@ -44,6 +44,7 @@ export class AgentService implements OnModuleInit {
 
     const resolvedSessionId = await this.historyService.getOrCreateSession(sessionId, auth);
     const history = await this.historyService.getRecentMessages(resolvedSessionId);
+    const isNewSession = history.length === 0;
     const allowedFileIds = await this.documentAccess.getAccessibleFileIds(auth.role);
 
     const initialState: AgentState = {
@@ -64,6 +65,9 @@ export class AgentService implements OnModuleInit {
 
     // Persist this exchange
     await this.historyService.saveMessage(resolvedSessionId, 'human', question);
+    if (isNewSession) {
+      await this.historyService.setSessionTitle(resolvedSessionId, question.slice(0, 60));
+    }
     await this.historyService.saveMessage(resolvedSessionId, 'ai', finalState.answer, finalState.sources);
 
     this.logger.log(

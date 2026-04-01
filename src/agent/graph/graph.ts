@@ -9,15 +9,10 @@ import { EmbeddingService } from '../../shared/llm/embedding.service';
 import { WeaviateService } from '../../vectorstore/weaviate.service';
 import { AppConfigService } from '../../config/config.service';
 
-const MAX_RETRIES = 1;
-
 /**
  * Builds and compiles the RAG agent graph.
  *
- * Graph flow:
- *   embed → retrieve → grade → generate → END
- *                         ↑         |
- *                         └─ retry ─┘ (max once)
+ * Graph flow:  embed → retrieve → grade → generate → END
  */
 export function buildAgentGraph(
   langchainService: LangchainService,
@@ -52,17 +47,7 @@ export function buildAgentGraph(
   // Linear edges
   graph.addEdge('embed',    'retrieve');
   graph.addEdge('retrieve', 'grade');
-
-  // Conditional edge after grade:
-  // - if relevant OR retried too many times → generate
-  // - if not relevant AND haven't retried → retry (re-embed a rephrased question)
-  graph.addConditionalEdges('grade', (state: AgentState) => {
-    if (state.chunksAreRelevant || state.retryCount >= MAX_RETRIES) {
-      return 'generate';
-    }
-    return 'retrieve'; // retry with same vector — simple for MVP
-  });
-
+  graph.addEdge('grade',    'generate');
   graph.addEdge('generate', END);
 
   return graph.compile();

@@ -29,6 +29,32 @@ services:
     volumes:
       - mysql_data:/var/lib/mysql
 
+  phpmyadmin:
+    image: linuxserver/phpmyadmin
+    ports:
+      - "8082:80"
+    environment:
+      PMA_HOST: mysql
+      PMA_USER: root
+      PMA_PASSWORD: rootpassword
+    depends_on:
+      - mysql
+    restart: unless-stopped
+
+  wvsee:
+    image: knowledge-mvp-wvsee:latest
+    build:
+      context: https://github.com/rjalexa/wvsee.git
+      dockerfile: Dockerfile
+      args:
+        - WEAVIATE_URL=http://weaviate:8080
+    command: ["node", "server.js"]
+    ports:
+      - "8083:3000"
+    depends_on:
+      - weaviate
+    restart: unless-stopped
+
   # Uncomment this block only when using local models
   # ollama:
   #   image: ollama/ollama:latest

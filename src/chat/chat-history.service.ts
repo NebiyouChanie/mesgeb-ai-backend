@@ -51,4 +51,8 @@ export class ChatHistoryService {
       order: { createdAt: 'DESC' },
     });
   }
+
+  async setSessionTitle(sessionId: string, title: string): Promise<void> {
+    await this.sessions.update({ id: sessionId }, { title });
+  }
 }

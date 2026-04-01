@@ -58,4 +58,27 @@ export class DocumentAccessService {
   async revokeAccess(fileId: string, role: string): Promise<void> {
     await this.access.delete({ fileId, role });
   }
+
+  async getDocumentAccess(fileId: string): Promise<{ isPublic: boolean; roles: string[]; uploadedBy: string }> {
+    const meta = await this.meta.findOneBy({ fileId });
+    const rows = await this.access.find({ where: { fileId } });
+    return {
+      isPublic: meta?.isPublic ?? false,
+      roles: rows.map((r) => r.role),
+      uploadedBy: meta?.uploadedBy ?? '',
+    };
+  }
+
+  async updateAccess(fileId: string, isPublic: boolean, roles: string[]): Promise<void> {
+    await this.meta.update({ fileId }, { isPublic });
+    await this.access.delete({ fileId });
+    if (!isPublic && roles.length > 0) {
+      await this.access.save(roles.map((role) => this.access.create({ fileId, role })));
+    }
+  }
+
+  async deleteDocumentMeta(fileId: string): Promise<void> {
+    await this.access.delete({ fileId });
+    await this.meta.delete({ fileId });
+  }
 }
