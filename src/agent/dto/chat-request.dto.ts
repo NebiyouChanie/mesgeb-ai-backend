@@ -7,5 +7,9 @@ export class ChatRequestDto {
 
   @IsOptional()
   @IsUUID()
+  sessionId?: string;   // ← new: if omitted, a new session is created
+
+  @IsOptional()
+  @IsUUID()
   docId?: string;
 }

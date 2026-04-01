@@ -5,6 +5,7 @@ export class SourceDto {
 }
 
 export class ChatResponseDto {
+  sessionId: string;   // ← new: returned so client knows which session to continue
   answer: string;
   sources: SourceDto[];
 }

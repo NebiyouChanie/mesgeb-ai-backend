@@ -1,0 +1,54 @@
+import { Injectable } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
+import type { AuthInfo } from '../auth/auth.types';
+import { ChatMessageEntity } from './entities/chat-message.entity';
+import { ChatSessionEntity } from './entities/chat-session.entity';
+
+@Injectable()
+export class ChatHistoryService {
+  constructor(
+    @InjectRepository(ChatSessionEntity)
+    private sessions: Repository<ChatSessionEntity>,
+    @InjectRepository(ChatMessageEntity)
+    private messages: Repository<ChatMessageEntity>,
+  ) {}
+
+  async getOrCreateSession(sessionId: string | undefined, auth: AuthInfo): Promise<string> {
+    if (sessionId) {
+      const session = await this.sessions.findOneBy({ id: sessionId, userId: auth.userId });
+      if (session) return session.id;
+    }
+    const session = this.sessions.create({ userId: auth.userId });
+    await this.sessions.save(session);
+    return session.id;
+  }
+
+  async getRecentMessages(sessionId: string, limit = 6): Promise<ChatMessageEntity[]> {
+    return this.messages
+      .find({
+        where: { sessionId },
+        order: { createdAt: 'DESC' },
+        take: limit,
+      })
+      .then((msgs) => msgs.reverse()); // oldest first for LLM context
+  }
+
+  async saveMessage(
+    sessionId: string,
+    role: 'human' | 'ai',
+    content: string,
+    sources?: object[],
+  ): Promise<void> {
+    await this.messages.save(
+      this.messages.create({ sessionId, role, content, sources }),
+    );
+  }
+
+  async listSessions(userId: string): Promise<ChatSessionEntity[]> {
+    return this.sessions.find({
+      where: { userId },
+      order: { createdAt: 'DESC' },
+    });
+  }
+}

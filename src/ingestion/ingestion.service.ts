@@ -89,7 +89,7 @@ export class IngestionService {
     );
 
     // ── Step 6: Set access ───────────────────────────────────────────────────
-    await this.documentAccess.setAccess(docId, allowedRoles, isPublic);
+    await this.documentAccess.setAccess(docId, originalFilename, auth.userId, allowedRoles, isPublic);
 
     // ── Cleanup: delete temp file ────────────────────────────────────────────
     fs.unlinkSync(filePath);

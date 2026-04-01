@@ -1,15 +1,22 @@
 import { LangchainService } from '../../../shared/llm/langchain.service';
-import { HumanMessage, SystemMessage } from '@langchain/core/messages';
+import { HumanMessage, AIMessage, SystemMessage, BaseMessage } from '@langchain/core/messages';
 import { AgentState, AnswerSource } from '../state';
 import { GENERATE_SYSTEM_PROMPT, buildGenerateUserMessage } from '../prompts';
 
 /**
  * Generates the final answer using the retrieved chunks as context.
- * This is the core RAG generation step.
+ * Includes conversation history for multi-turn awareness.
  */
 export function createGenerateNode(langchainService: LangchainService) {
   return async (state: AgentState): Promise<Partial<AgentState>> => {
     const llm = langchainService.getDefaultModel();
+
+    // Build prior conversation turns as LangChain messages
+    const historyMessages: BaseMessage[] = state.history.map((msg) =>
+      msg.role === 'human'
+        ? new HumanMessage(msg.content)
+        : new AIMessage(msg.content),
+    );
 
     const userMessage = buildGenerateUserMessage(
       state.question,
@@ -18,12 +25,12 @@ export function createGenerateNode(langchainService: LangchainService) {
 
     const response = await llm.invoke([
       new SystemMessage(GENERATE_SYSTEM_PROMPT),
+      ...historyMessages,
       new HumanMessage(userMessage),
-    ]);
+    ] as BaseMessage[]);
 
     const answer = response.content.toString();
 
-    // Build source references from the chunks that were used
     const sources: AnswerSource[] = state.retrievedChunks.map((chunk) => ({
       filename:   chunk.filename,
       pageNumber: chunk.pageNumber,

@@ -17,6 +17,6 @@ export class AgentController {
     @Body() body: ChatRequestDto,
   ): Promise<ChatResponseDto> {
     this.logger.log(`Chat request from ${auth.userId}: "${body.question}"`);
-    return this.agentService.chat(body.question, auth, body.docId);
+    return this.agentService.chat(body.question, auth, body.sessionId, body.docId);
   }
 }

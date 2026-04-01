@@ -31,6 +31,7 @@ export function buildAgentGraph(
     channels: {
       question:          { value: (x, y) => y ?? x, default: () => '' },
       questionVector:    { value: (x, y) => y ?? x, default: () => [] },
+      history:           { value: (x, y) => y ?? x, default: () => [] },
       retrievedChunks:   { value: (x, y) => y ?? x, default: () => [] },
       chunksAreRelevant: { value: (x, y) => y ?? x, default: () => false },
       answer:            { value: (x, y) => y ?? x, default: () => '' },

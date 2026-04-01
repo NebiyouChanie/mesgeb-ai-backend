@@ -16,6 +16,18 @@ services:
     volumes:
       - weaviate_data:/var/lib/weaviate
     restart: unless-stopped
+  
+  mysql:
+    image: mysql:8.0
+    environment:
+      MYSQL_DATABASE: knowledge_mvp
+      MYSQL_USER: knowledge
+      MYSQL_PASSWORD: knowledge
+      MYSQL_ROOT_PASSWORD: rootpassword
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
 
   # Uncomment this block only when using local models
   # ollama:
@@ -29,4 +41,5 @@ services:
 
 volumes:
   weaviate_data:
+  mysql_data:
   # ollama_data:

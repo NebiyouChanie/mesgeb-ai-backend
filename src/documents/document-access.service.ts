@@ -1,31 +1,61 @@
 import { Injectable } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
+import { DocumentAccessEntity } from './entities/document-access.entity';
+import { DocumentMetaEntity } from './entities/document-meta.entity';
 
-/**
- * Manages which roles may access which documents.
- *
- * Phase 8: in-memory implementation (data is lost on restart).
- * Phase 9: replace with MySQL-backed TypeORM implementation.
- */
 @Injectable()
 export class DocumentAccessService {
-  // docId → set of roles that may access it
-  private readonly accessMap = new Map<string, Set<string>>();
-  private readonly publicDocs = new Set<string>();
+  constructor(
+    @InjectRepository(DocumentAccessEntity)
+    private access: Repository<DocumentAccessEntity>,
+    @InjectRepository(DocumentMetaEntity)
+    private meta: Repository<DocumentMetaEntity>,
+  ) {}
 
-  async setAccess(docId: string, allowedRoles: string[], isPublic: boolean): Promise<void> {
-    if (isPublic) {
-      this.publicDocs.add(docId);
+  // Called at ingest — upsert meta row and replace access rows
+  async setAccess(
+    fileId: string,
+    filename: string,
+    uploadedBy: string,
+    roles: string[],
+    isPublic: boolean,
+  ): Promise<void> {
+    // Upsert document_meta row (create on first ingest, update on re-ingest)
+    await this.meta.upsert(
+      { fileId, filename, uploadedBy, isPublic },
+      { conflictPaths: ['fileId'], skipUpdateIfNoValuesChanged: true },
+    );
+
+    // Replace access rows for this file
+    await this.access.delete({ fileId });
+    if (!isPublic && roles.length > 0) {
+      await this.access.save(
+        roles.map((role) => this.access.create({ fileId, role })),
+      );
     }
-    this.accessMap.set(docId, new Set(allowedRoles));
   }
 
-  async getAllowedFileIds(role: string): Promise<string[]> {
-    const allowed: string[] = [];
-    for (const [docId, roles] of this.accessMap) {
-      if (roles.has(role) || this.publicDocs.has(docId)) {
-        allowed.push(docId);
-      }
-    }
-    return allowed;
+  // Called before every chat query — returns which fileIds this role can search
+  async getAccessibleFileIds(role: string): Promise<string[]> {
+    // Public files — accessible to everyone
+    const publicDocs = await this.meta.find({ where: { isPublic: true } });
+    const publicFileIds = publicDocs.map((d) => d.fileId);
+
+    // Files explicitly granted to this role or admin
+    const rows = await this.access.find({
+      where: [{ role }, { role: 'admin' }],
+    });
+    const privateFileIds = rows.map((r) => r.fileId);
+
+    return [...new Set([...publicFileIds, ...privateFileIds])];
+  }
+
+  async grantAccess(fileId: string, role: string): Promise<void> {
+    await this.access.save(this.access.create({ fileId, role }));
+  }
+
+  async revokeAccess(fileId: string, role: string): Promise<void> {
+    await this.access.delete({ fileId, role });
   }
 }

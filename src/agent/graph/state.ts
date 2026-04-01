@@ -11,6 +11,8 @@ export interface AgentState {
   /** The embedded vector of the question (set by embed node) */
   questionVector: number[];
 
+  history: { role: 'human' | 'ai'; content: string }[];
+
   /** Chunks retrieved from Weaviate (set by retrieve node) */
   retrievedChunks: RetrievedChunk[];
 
