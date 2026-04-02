@@ -1,7 +1,7 @@
-import { Body, Controller, Post, Logger } from '@nestjs/common';
+import { Body, Controller, Post, Logger, Sse, Param, MessageEvent } from '@nestjs/common';
+import { Observable } from 'rxjs';
 import { AgentService } from './agent.service';
 import { ChatRequestDto } from './dto/chat-request.dto';
-import { ChatResponseDto } from './dto/chat-response.dto';
 import { GetAuth } from '../auth/get-auth.decorator';
 import type { AuthInfo } from '../auth/auth.types';
 
@@ -28,6 +28,6 @@ export class AgentController {
     @Param('sessionId') sessionId: string,
     @GetAuth() auth: AuthInfo,
   ): Observable<MessageEvent> {
-    return this.agentService.getStream(sessionId, auth.departmentId);
+    return this.agentService.getStream(sessionId, auth.userId);
   }
 }

@@ -23,6 +23,7 @@ async function test() {
   // Test 2: Search
   console.log('\n--- Searching ---');
   const results = await weaviate.search(
+    'procurement policy quotes',
     Array(768).fill(0).map(() => Math.random() - 0.5),
     3,
     ['test-doc-001'],

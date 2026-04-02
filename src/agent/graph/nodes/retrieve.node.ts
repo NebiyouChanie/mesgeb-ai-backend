@@ -12,6 +12,7 @@ export function createRetrieveNode(
 ) {
   return async (state: AgentState): Promise<Partial<AgentState>> => {
     const results = await weaviateService.search(
+      state.question,
       state.questionVector,
       config.topKRetrieval,
       state.allowedFileIds,

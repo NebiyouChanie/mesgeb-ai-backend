@@ -47,15 +47,15 @@ export function createGenerateNodeStreaming(langchainService: LangchainService) 
   return async function* (state: AgentState): AsyncGenerator<string> {
     const llm = langchainService.getDefaultModel();
 
-    const historyMessages = state.history.flatMap(msg =>
-      msg.role === 'human' ? [new HumanMessage(msg.content)] : [new AIMessage(msg.content)]
+    const historyMessages: BaseMessage[] = state.history.map(msg =>
+      msg.role === 'human' ? new HumanMessage(msg.content) : new AIMessage(msg.content),
     );
 
     const stream = await llm.stream([
       new SystemMessage(GENERATE_SYSTEM_PROMPT),
       ...historyMessages,
       new HumanMessage(buildGenerateUserMessage(state.question, state.retrievedChunks)),
-    ]);
+    ] as BaseMessage[]);
 
     for await (const chunk of stream) {
       yield chunk.content.toString();

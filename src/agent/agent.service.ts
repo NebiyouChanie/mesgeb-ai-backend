@@ -1,4 +1,6 @@
-import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { Injectable, Logger, OnModuleInit, NotFoundException } from '@nestjs/common';
+import { MessageEvent } from '@nestjs/common';
+import { Subject, Observable } from 'rxjs';
 import { LangchainService } from '../shared/llm/langchain.service';
 import { EmbeddingService } from '../shared/llm/embedding.service';
 import { WeaviateService } from '../vectorstore/weaviate.service';
@@ -8,6 +10,10 @@ import { ChatHistoryService } from '../chat/chat-history.service';
 import type { AuthInfo } from '../auth/auth.types';
 import { buildAgentGraph } from './graph/graph';
 import { AgentState, AnswerSource } from './graph/state';
+import { createEmbedNode } from './graph/nodes/embed.node';
+import { createRetrieveNode } from './graph/nodes/retrieve.node';
+import { createGradeNode } from './graph/nodes/grade.node';
+import { createGenerateNodeStreaming } from './graph/nodes/generate.node';
 
 export interface ChatResult {
   answer: string;
@@ -19,6 +25,7 @@ export interface ChatResult {
 export class AgentService implements OnModuleInit {
   private readonly logger = new Logger(AgentService.name);
   private graph: ReturnType<typeof buildAgentGraph>;
+  private readonly streams = new Map<string, Subject<MessageEvent>>();
 
   constructor(
     private readonly langchainService: LangchainService,
@@ -80,5 +87,90 @@ export class AgentService implements OnModuleInit {
       sources:  finalState.sources,
       sessionId: resolvedSessionId,
     };
+  }
+
+  async startChat(question: string, auth: AuthInfo, sessionId?: string, docId?: string): Promise<string> {
+    const resolvedSessionId = await this.historyService.getOrCreateSession(sessionId, auth);
+
+    const subject = new Subject<MessageEvent>();
+    this.streams.set(resolvedSessionId, subject);
+
+    await this.historyService.saveMessage(resolvedSessionId, 'human', question);
+
+    // Fire and forget — runs in background while SSE stream is open
+    this.runGeneration(question, auth, resolvedSessionId, docId, subject);
+
+    return resolvedSessionId;
+  }
+
+  getStream(sessionId: string, _userId: string): Observable<MessageEvent> {
+    const subject = this.streams.get(sessionId);
+    if (!subject) throw new NotFoundException('No active stream for this session');
+    return subject.asObservable();
+  }
+
+  private async runGeneration(
+    question: string,
+    auth: AuthInfo,
+    sessionId: string,
+    docId: string | undefined,
+    subject: Subject<MessageEvent>,
+  ): Promise<void> {
+    try {
+      subject.next({ data: JSON.stringify({ type: 'start' }) });
+
+      const state = await this.runPipelineToGenerate(question, auth, sessionId, docId);
+
+      let fullAnswer = '';
+      const generator = createGenerateNodeStreaming(this.langchainService);
+
+      for await (const token of generator(state)) {
+        fullAnswer += token;
+        subject.next({ data: JSON.stringify({ type: 'delta', content: token }) });
+      }
+
+      subject.next({ data: JSON.stringify({ type: 'sources', data: state.retrievedChunks }) });
+      subject.next({ data: JSON.stringify({ type: 'end' }) });
+
+      await this.historyService.saveMessage(sessionId, 'ai', fullAnswer, state.retrievedChunks);
+    } catch (error) {
+      subject.next({ data: JSON.stringify({ type: 'error', message: (error as Error).message }) });
+    } finally {
+      subject.complete();
+      this.streams.delete(sessionId);
+    }
+  }
+
+  private async runPipelineToGenerate(
+    question: string,
+    auth: AuthInfo,
+    sessionId: string,
+    docId?: string,
+  ): Promise<AgentState> {
+    const history = await this.historyService.getRecentMessages(sessionId);
+    const allowedFileIds = await this.documentAccess.getAccessibleFileIds(auth.role);
+
+    let state: AgentState = {
+      question,
+      questionVector: [],
+      history: history.map((m) => ({ role: m.role, content: m.content })),
+      retrievedChunks: [],
+      chunksAreRelevant: false,
+      answer: '',
+      sources: [],
+      retryCount: 0,
+      allowedFileIds,
+      docId,
+    };
+
+    const embedNode    = createEmbedNode(this.embeddingService);
+    const retrieveNode = createRetrieveNode(this.weaviateService, this.config);
+    const gradeNode    = createGradeNode(this.langchainService);
+
+    state = { ...state, ...(await embedNode(state)) };
+    state = { ...state, ...(await retrieveNode(state)) };
+    state = { ...state, ...(await gradeNode(state)) };
+
+    return state;
   }
 }

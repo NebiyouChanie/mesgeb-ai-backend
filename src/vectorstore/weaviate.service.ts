@@ -116,6 +116,7 @@ export class WeaviateService implements OnModuleInit {
    * Optionally filters further by a specific docId.
    */
   async search(
+    queryText: string,
     queryVector: number[],
     topK: number,
     allowedFileIds: string[],
@@ -127,9 +128,9 @@ export class WeaviateService implements OnModuleInit {
     let query = this.client.graphql
       .get()
       .withClassName(COLLECTION_NAME)
-      .withNearVector({ vector: queryVector })
+      .withHybrid({ query: queryText, vector: queryVector, alpha: 0.55 })
       .withLimit(topK)
-      .withFields('docId filename content pageNumber chunkIndex extractor _additional { certainty }');
+      .withFields('docId filename content pageNumber chunkIndex extractor _additional { score }');
 
     // Build the access-control filter
     const accessFilter =
@@ -170,7 +171,7 @@ export class WeaviateService implements OnModuleInit {
         extractor:  item.extractor,
         ingestedAt: item.ingestedAt,
       },
-      score: item._additional?.certainty ?? 0,
+      score: item._additional?.score ?? 0,
     }));
   }
 
