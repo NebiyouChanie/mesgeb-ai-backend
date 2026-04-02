@@ -11,12 +11,23 @@ export class AgentController {
 
   constructor(private readonly agentService: AgentService) {}
 
+  // Step 1: Start the chat — saves the message, begins generation in background
   @Post()
   async chat(
-    @GetAuth() auth: AuthInfo,
     @Body() body: ChatRequestDto,
-  ): Promise<ChatResponseDto> {
-    this.logger.log(`Chat request from ${auth.userId}: "${body.question}"`);
-    return this.agentService.chat(body.question, auth, body.sessionId, body.docId);
+    @GetAuth() auth: AuthInfo,
+  ): Promise<{ sessionId: string }> {
+    const sessionId = await this.agentService.startChat(body.question, auth, body.sessionId, body.docId);
+    return { sessionId };
+  }
+
+
+  // Step 2: Subscribe to the stream
+  @Sse(':sessionId/stream')
+  streamChat(
+    @Param('sessionId') sessionId: string,
+    @GetAuth() auth: AuthInfo,
+  ): Observable<MessageEvent> {
+    return this.agentService.getStream(sessionId, auth.departmentId);
   }
 }
