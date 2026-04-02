@@ -1,4 +1,4 @@
-import { Body, Controller, Post, Logger, Sse, Param, MessageEvent } from '@nestjs/common';
+import { Body, Controller, Post, Logger, Sse, Param, MessageEvent, Header } from '@nestjs/common';
 import { Observable } from 'rxjs';
 import { AgentService } from './agent.service';
 import { ChatRequestDto } from './dto/chat-request.dto';
@@ -24,6 +24,8 @@ export class AgentController {
 
   // Step 2: Subscribe to the stream
   @Sse(':sessionId/stream')
+  @Header('Cache-Control', 'no-cache')
+  @Header('X-Accel-Buffering', 'no')
   streamChat(
     @Param('sessionId') sessionId: string,
     @GetAuth() auth: AuthInfo,
