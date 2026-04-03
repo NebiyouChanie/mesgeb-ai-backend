@@ -52,8 +52,9 @@ export class IngestionService {
     documentId: string,
     filePath: string,
     originalFilename: string,
+    onProgress?: (progress: number, message: string) => void,
   ): Promise<IngestResult> {
-    return this.ingestToDocId(documentId, filePath, originalFilename);
+    return this.ingestToDocId(documentId, filePath, originalFilename, onProgress);
   }
 
   private getMimeType(filePath: string): string {
@@ -74,14 +75,20 @@ export class IngestionService {
     docId: string,
     filePath: string,
     originalFilename: string,
+    onProgress?: (progress: number, message: string) => void,
   ): Promise<IngestResult> {
     const mimeType = this.getMimeType(filePath);
+    const report = (progress: number, message: string) => {
+      this.logger.debug(`[${docId}] ${progress}% — ${message}`);
+      onProgress?.(progress, message);
+    };
 
     this.logger.log(`Starting ingestion: ${originalFilename} (docId: ${docId})`);
+    report(5, 'Extracting text');
     const extractor = this.extractorFactory.getExtractor(filePath, mimeType);
     const rawPages = await extractor.extract(filePath);
-    this.logger.debug(`Extracted ${rawPages.length} pages`);
 
+    report(20, 'Cleaning text');
     const cleanedPages = rawPages
       .map((page) => ({
         pageNumber: page.pageNumber,
@@ -89,12 +96,16 @@ export class IngestionService {
       }))
       .filter((page) => page.content.length > 20);
 
+    report(35, 'Chunking text');
     const chunks = await this.chunker.chunkPages(cleanedPages);
     if (chunks.length === 0) {
       throw new Error('No content extracted from document. Is the file empty or unreadable?');
     }
 
+    report(50, `Embedding ${chunks.length} chunks`);
     const embeddedChunks = await this.embedder.embedChunks(chunks);
+
+    report(80, `Storing ${chunks.length} chunks`);
     const ingestedAt = new Date().toISOString();
     await this.weaviate.addChunks(
       embeddedChunks.map((chunk) => ({
@@ -109,6 +120,7 @@ export class IngestionService {
       })),
     );
 
+    report(100, 'Done');
     this.logger.log(`Ingestion complete: ${originalFilename} → ${chunks.length} chunks stored`);
     return {
       docId,

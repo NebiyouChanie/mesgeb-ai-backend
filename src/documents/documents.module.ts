@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { Module, forwardRef } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { DocumentsController } from './documents.controller';
 import { DocumentEntity } from './entities/document.entity';
@@ -14,7 +14,7 @@ import { FoldersController } from './folders.controller';
     TypeOrmModule.forFeature([DocumentEntity, DocumentFolderEntity]),
     VectorstoreModule,
     FileModule,
-    IngestionModule,
+    forwardRef(() => IngestionModule),
   ],
   controllers: [DocumentsController, FoldersController],
   providers: [DocumentService],

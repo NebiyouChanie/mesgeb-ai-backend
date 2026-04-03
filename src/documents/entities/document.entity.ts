@@ -45,7 +45,13 @@ export class DocumentEntity {
   ingestionError: string | null;
 
   @Column({ type: 'int', nullable: true })
-  chunkCount: number;
+  chunkCount: number | null;
+
+  @Column({ type: 'int', nullable: true })
+  ingestionProgress: number | null;  // 0–100
+
+  @Column({ type: 'text', nullable: true })
+  ingestionMessage: string | null;   // "Embedding chunks 34/71"
 
   @CreateDateColumn()
   createdAt: Date;

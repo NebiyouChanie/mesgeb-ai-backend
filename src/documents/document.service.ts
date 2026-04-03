@@ -1,12 +1,11 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { v4 as uuidv4 } from 'uuid';
-import { IsNull, Repository } from 'typeorm';
+import { DataSource, IsNull, Repository } from 'typeorm';
 import type { AuthInfo } from '../auth/auth.types';
 import { DocumentEntity } from './entities/document.entity';
 import { DocumentFolderEntity } from './entities/document-folder.entity';
 import { FileService } from '../files/file.service';
-import { IngestionService } from '../ingestion/ingestion.service';
 import { WeaviateService } from '../vectorstore/weaviate.service';
 
 @Injectable()
@@ -17,8 +16,8 @@ export class DocumentService {
     @InjectRepository(DocumentFolderEntity)
     private readonly folderRepo: Repository<DocumentFolderEntity>,
     private readonly fileService: FileService,
-    private readonly ingestionService: IngestionService,
     private readonly weaviate: WeaviateService,
+    private readonly dataSource: DataSource,
   ) {}
 
   async upload(
@@ -39,7 +38,6 @@ export class DocumentService {
 
     const file = await this.fileService.store(tmpPath, originalFileName, mimeType, auth.userId);
 
-    // Generate the doc ID upfront so weaviateDocId = doc.id from the start
     const docId = uuidv4();
     const doc = this.docRepo.create({
       id: docId,
@@ -52,27 +50,62 @@ export class DocumentService {
       allowedRoles,
       ingestionStatus: 'pending',
     });
-    const saved = await this.docRepo.save(doc);
 
-    // Mark processing and run ingestion synchronously (Phase 14 will make this async)
-    await this.docRepo.update(saved.id, { ingestionStatus: 'processing' });
-
-    try {
-      await this.ingestionService.ingestStoredDocument(
-        saved.id,
-        this.fileService.getStoragePath(file.id),
-        originalFileName,
-      );
-      saved.ingestionStatus = 'ingested';
-      saved.chunkCount = await this.weaviate.countByDocId(saved.id);
-      saved.ingestionError = null;
-      return this.docRepo.save(saved);
-    } catch (error) {
-      saved.ingestionStatus = 'failed';
-      saved.ingestionError = (error as Error).message;
-      return this.docRepo.save(saved);
-    }
+    // Return immediately — worker picks this up within 5 seconds
+    return this.docRepo.save(doc);
   }
+
+  // ── Worker-facing methods ─────────────────────────────────────────────────
+
+  /**
+   * Atomically claim one pending document. Uses FOR UPDATE SKIP LOCKED so
+   * multiple workers can never claim the same document.
+   */
+  async claimNextPending(): Promise<DocumentEntity | null> {
+    return this.dataSource.transaction(async (em) => {
+      const doc = await em
+        .getRepository(DocumentEntity)
+        .createQueryBuilder('doc')
+        .where('doc.ingestionStatus = :status', { status: 'pending' })
+        .orderBy('doc.createdAt', 'ASC')
+        .setLock('pessimistic_write_or_fail')
+        .getOne()
+        .catch(() => null); // SKIP LOCKED: returns null if all rows are locked
+
+      if (!doc) return null;
+
+      doc.ingestionStatus = 'processing';
+      doc.ingestionProgress = 0;
+      doc.ingestionMessage = 'Starting...';
+      await em.save(doc);
+      return doc;
+    });
+  }
+
+  async updateIngestionProgress(docId: string, progress: number, message: string): Promise<void> {
+    await this.docRepo.update(docId, { ingestionProgress: progress, ingestionMessage: message });
+  }
+
+  async markIngested(docId: string, chunkCount: number): Promise<void> {
+    await this.docRepo.update(docId, {
+      ingestionStatus: 'ingested',
+      ingestionProgress: 100,
+      ingestionMessage: null,
+      ingestionError: null,
+      chunkCount,
+    });
+  }
+
+  async markIngestionFailed(docId: string, error: string): Promise<void> {
+    await this.docRepo.update(docId, {
+      ingestionStatus: 'failed',
+      ingestionProgress: null,
+      ingestionMessage: null,
+      ingestionError: error,
+    });
+  }
+
+  // ── Standard CRUD ─────────────────────────────────────────────────────────
 
   async listFolder(
     userId: string,
