@@ -1,0 +1,195 @@
+import { Injectable, NotFoundException } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { v4 as uuidv4 } from 'uuid';
+import { IsNull, Repository } from 'typeorm';
+import type { AuthInfo } from '../auth/auth.types';
+import { DocumentEntity } from './entities/document.entity';
+import { DocumentFolderEntity } from './entities/document-folder.entity';
+import { FileService } from '../files/file.service';
+import { IngestionService } from '../ingestion/ingestion.service';
+import { WeaviateService } from '../vectorstore/weaviate.service';
+
+@Injectable()
+export class DocumentService {
+  constructor(
+    @InjectRepository(DocumentEntity)
+    private readonly docRepo: Repository<DocumentEntity>,
+    @InjectRepository(DocumentFolderEntity)
+    private readonly folderRepo: Repository<DocumentFolderEntity>,
+    private readonly fileService: FileService,
+    private readonly ingestionService: IngestionService,
+    private readonly weaviate: WeaviateService,
+  ) {}
+
+  async upload(
+    tmpPath: string,
+    originalFileName: string,
+    mimeType: string,
+    auth: AuthInfo,
+    folderId: string | null,
+    isPublic: boolean,
+    allowedRoles: string[],
+  ): Promise<DocumentEntity> {
+    if (folderId) {
+      const folder = await this.folderRepo.findOne({
+        where: { id: folderId, userId: auth.userId },
+      });
+      if (!folder) throw new NotFoundException('Folder not found');
+    }
+
+    const file = await this.fileService.store(tmpPath, originalFileName, mimeType, auth.userId);
+
+    // Generate the doc ID upfront so weaviateDocId = doc.id from the start
+    const docId = uuidv4();
+    const doc = this.docRepo.create({
+      id: docId,
+      userId: auth.userId,
+      folderId,
+      fileId: file.id,
+      weaviateDocId: docId,
+      docName: originalFileName,
+      isPublic,
+      allowedRoles,
+      ingestionStatus: 'pending',
+    });
+    const saved = await this.docRepo.save(doc);
+
+    // Mark processing and run ingestion synchronously (Phase 14 will make this async)
+    await this.docRepo.update(saved.id, { ingestionStatus: 'processing' });
+
+    try {
+      await this.ingestionService.ingestStoredDocument(
+        saved.id,
+        this.fileService.getStoragePath(file.id),
+        originalFileName,
+      );
+      saved.ingestionStatus = 'ingested';
+      saved.chunkCount = await this.weaviate.countByDocId(saved.id);
+      saved.ingestionError = null;
+      return this.docRepo.save(saved);
+    } catch (error) {
+      saved.ingestionStatus = 'failed';
+      saved.ingestionError = (error as Error).message;
+      return this.docRepo.save(saved);
+    }
+  }
+
+  async listFolder(
+    userId: string,
+    folderId?: string,
+  ): Promise<{ folders: DocumentFolderEntity[]; documents: DocumentEntity[] }> {
+    const folderWhere = folderId ? { userId, parentId: folderId } : { userId, parentId: IsNull() };
+    const docWhere = folderId ? { userId, folderId } : { userId, folderId: IsNull() };
+    const [folders, documents] = await Promise.all([
+      this.folderRepo.find({ where: folderWhere }),
+      this.docRepo.find({ where: docWhere, order: { createdAt: 'DESC' } }),
+    ]);
+    return { folders, documents };
+  }
+
+  async getById(docId: string, userId: string): Promise<DocumentEntity> {
+    const doc = await this.docRepo.findOne({ where: { id: docId, userId } });
+    if (!doc) throw new NotFoundException('Document not found');
+    return doc;
+  }
+
+  async createFolder(
+    userId: string,
+    folderName: string,
+    parentId?: string,
+  ): Promise<DocumentFolderEntity> {
+    if (parentId) {
+      const parent = await this.folderRepo.findOne({ where: { id: parentId, userId } });
+      if (!parent) throw new NotFoundException('Parent folder not found');
+    }
+    return this.folderRepo.save(
+      this.folderRepo.create({ userId, folderName, parentId: parentId ?? null }),
+    );
+  }
+
+  async getFolderById(folderId: string, userId: string): Promise<DocumentFolderEntity> {
+    const folder = await this.folderRepo.findOne({ where: { id: folderId, userId } });
+    if (!folder) throw new NotFoundException('Folder not found');
+    return folder;
+  }
+
+  async updateFolder(
+    folderId: string,
+    userId: string,
+    patch: { folderName?: string },
+  ): Promise<DocumentFolderEntity> {
+    const folder = await this.getFolderById(folderId, userId);
+    if (typeof patch.folderName === 'string' && patch.folderName.trim()) {
+      folder.folderName = patch.folderName.trim();
+    }
+    return this.folderRepo.save(folder);
+  }
+
+  async deleteFolder(folderId: string, userId: string): Promise<void> {
+    const folder = await this.getFolderById(folderId, userId);
+    const [subfolders, documents] = await Promise.all([
+      this.folderRepo.count({ where: { userId, parentId: folder.id } }),
+      this.docRepo.count({ where: { userId, folderId: folder.id } }),
+    ]);
+    if (subfolders > 0 || documents > 0) {
+      throw new NotFoundException('Folder is not empty');
+    }
+    await this.folderRepo.delete({ id: folder.id, userId });
+  }
+
+  async moveDocument(docId: string, userId: string, targetFolderId: string | null): Promise<void> {
+    if (targetFolderId) {
+      const folder = await this.folderRepo.findOne({ where: { id: targetFolderId, userId } });
+      if (!folder) throw new NotFoundException('Target folder not found');
+    }
+    await this.docRepo.update({ id: docId, userId }, { folderId: targetFolderId });
+  }
+
+  async updateDocument(
+    docId: string,
+    userId: string,
+    patch: { docName?: string; isPublic?: boolean; allowedRoles?: string[] },
+  ): Promise<DocumentEntity> {
+    const doc = await this.getById(docId, userId);
+    if (typeof patch.docName === 'string' && patch.docName.trim()) {
+      doc.docName = patch.docName.trim();
+    }
+    if (typeof patch.isPublic === 'boolean') {
+      doc.isPublic = patch.isPublic;
+    }
+    if (Array.isArray(patch.allowedRoles)) {
+      doc.allowedRoles = patch.allowedRoles;
+    }
+    return this.docRepo.save(doc);
+  }
+
+  async deleteDocument(docId: string, userId: string): Promise<void> {
+    const doc = await this.getById(docId, userId);
+    if (doc.weaviateDocId) {
+      await this.weaviate.deleteByDocId(doc.weaviateDocId);
+    }
+    await this.docRepo.delete({ id: doc.id, userId });
+    await this.fileService.deleteById(doc.fileId);
+  }
+
+  /**
+   * Returns weaviateDocIds of all ingested documents accessible to the given role.
+   * Used by the RAG agent to filter Weaviate chunk searches.
+   */
+  async getAccessibleFileIds(role: string): Promise<string[]> {
+    const docs = await this.docRepo.find({
+      where: { ingestionStatus: 'ingested' },
+      select: ['weaviateDocId', 'isPublic', 'allowedRoles'],
+    });
+
+    return docs
+      .filter(
+        (d) =>
+          d.isPublic ||
+          d.allowedRoles?.includes(role) ||
+          d.allowedRoles?.includes('admin'),
+      )
+      .map((d) => d.weaviateDocId)
+      .filter(Boolean);
+  }
+}

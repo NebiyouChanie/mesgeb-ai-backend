@@ -1,40 +1,140 @@
-import { Controller, Delete, Get, Param, Patch, Body, Logger } from '@nestjs/common';
-import { WeaviateService } from '../vectorstore/weaviate.service';
-import { DocumentAccessService } from './document-access.service';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  Patch,
+  Post,
+  Query,
+  Res,
+  UploadedFile,
+  UseInterceptors,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { diskStorage } from 'multer';
+import { createReadStream, mkdirSync } from 'fs';
+import { extname } from 'path';
+import { v4 as uuidv4 } from 'uuid';
+import type { Response } from 'express';
+import { GetAuth } from '../auth/get-auth.decorator';
+import type { AuthInfo } from '../auth/auth.types';
+import { DocumentService } from './document.service';
+import { FileService } from '../files/file.service';
 
 @Controller('documents')
 export class DocumentsController {
-  private readonly logger = new Logger(DocumentsController.name);
-
   constructor(
-    private readonly weaviate: WeaviateService,
-    private readonly documentAccess: DocumentAccessService,
+    private readonly documentService: DocumentService,
+    private readonly fileService: FileService,
   ) {}
 
   @Get()
-  async list() {
-    const docs = await this.weaviate.listDocuments();
-    return Promise.all(
-      docs.map(async (doc) => {
-        const access = await this.documentAccess.getDocumentAccess(doc.docId);
-        return { ...doc, ...access };
+  async list(
+    @GetAuth() auth: AuthInfo,
+    @Query('folderId') folderId?: string,
+  ) {
+    return this.documentService.listFolder(auth.userId, folderId);
+  }
+
+  @Post('upload')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      storage: diskStorage({
+        destination: (req, file, cb) => {
+          const dir = process.env.FILES_TEMP_DIR ?? '/tmp/knowledge-uploads';
+          mkdirSync(dir, { recursive: true });
+          cb(null, dir);
+        },
+        filename: (req, file, cb) => {
+          cb(null, `${uuidv4()}${extname(file.originalname)}`);
+        },
       }),
+      limits: {
+        fileSize: (parseInt(process.env.FILES_MAX_SIZE_MB ?? '100', 10) || 100) * 1024 * 1024,
+      },
+    }),
+  )
+  async upload(
+    @GetAuth() auth: AuthInfo,
+    @UploadedFile() file: Express.Multer.File,
+    @Body('folderId') folderId?: string,
+    @Body('isPublic') isPublicRaw?: string,
+    @Body('allowedRoles') allowedRolesRaw?: string,
+  ) {
+    if (!file) throw new BadRequestException('No file provided');
+    const isPublic = isPublicRaw === 'true';
+    const allowedRoles = allowedRolesRaw
+      ? allowedRolesRaw.split(',').map((r) => r.trim()).filter(Boolean)
+      : [auth.role];
+
+    const doc = await this.documentService.upload(
+      file.path,
+      file.originalname,
+      file.mimetype,
+      auth,
+      folderId ?? null,
+      isPublic,
+      allowedRoles,
     );
+
+    return { documentId: doc.id, fileId: doc.fileId, status: doc.ingestionStatus };
+  }
+
+  @Get(':docId')
+  async getOne(@GetAuth() auth: AuthInfo, @Param('docId') docId: string) {
+    return this.documentService.getById(docId, auth.userId);
+  }
+
+  @Get(':docId/download')
+  async download(
+    @GetAuth() auth: AuthInfo,
+    @Param('docId') docId: string,
+    @Res() res: Response,
+  ) {
+    const doc = await this.documentService.getById(docId, auth.userId);
+    const file = await this.fileService.getById(doc.fileId);
+    if (!file) throw new BadRequestException('File not found');
+    const filePath = this.fileService.getStoragePath(file.id);
+
+    res.setHeader('Content-Type', file.fileMimeType);
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${encodeURIComponent(file.originalFileName)}"`,
+    );
+    res.setHeader('Content-Length', String(file.fileSize));
+    createReadStream(filePath).pipe(res);
+  }
+
+  @Patch(':docId')
+  async update(
+    @GetAuth() auth: AuthInfo,
+    @Param('docId') docId: string,
+    @Body()
+    body: { docName?: string; isPublic?: boolean; allowedRoles?: string[] },
+  ) {
+    return this.documentService.updateDocument(docId, auth.userId, body);
+  }
+
+  @Patch(':docId/move')
+  async move(
+    @GetAuth() auth: AuthInfo,
+    @Param('docId') docId: string,
+    @Body() body: { targetFolderId: string | null },
+  ) {
+    await this.documentService.moveDocument(
+      docId,
+      auth.userId,
+      body.targetFolderId ?? null,
+    );
+    return { success: true };
   }
 
   @Delete(':docId')
-  async delete(@Param('docId') docId: string) {
-    await this.weaviate.deleteByDocId(docId);
-    await this.documentAccess.deleteDocumentMeta(docId);
-    return { message: `Document ${docId} deleted` };
+  async delete(@GetAuth() auth: AuthInfo, @Param('docId') docId: string) {
+    await this.documentService.deleteDocument(docId, auth.userId);
+    return { success: true };
   }
 
-  @Patch(':docId/access')
-  async updateAccess(
-    @Param('docId') docId: string,
-    @Body() body: { isPublic: boolean; roles: string[] },
-  ) {
-    await this.documentAccess.updateAccess(docId, body.isPublic, body.roles ?? []);
-    return { message: 'Access updated' };
-  }
 }

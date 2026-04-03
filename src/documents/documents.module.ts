@@ -1,18 +1,23 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { DocumentsController } from './documents.controller';
-import { DocumentAccessService } from './document-access.service';
-import { DocumentAccessEntity } from './entities/document-access.entity';
-import { DocumentMetaEntity } from './entities/document-meta.entity';
+import { DocumentEntity } from './entities/document.entity';
+import { DocumentFolderEntity } from './entities/document-folder.entity';
+import { DocumentService } from './document.service';
+import { FileModule } from '../files/file.module';
+import { IngestionModule } from '../ingestion/ingestion.module';
 import { VectorstoreModule } from '../vectorstore/vectorstore.module';
+import { FoldersController } from './folders.controller';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([DocumentAccessEntity, DocumentMetaEntity]),
+    TypeOrmModule.forFeature([DocumentEntity, DocumentFolderEntity]),
     VectorstoreModule,
+    FileModule,
+    IngestionModule,
   ],
-  controllers: [DocumentsController],
-  providers: [DocumentAccessService],
-  exports: [DocumentAccessService],
+  controllers: [DocumentsController, FoldersController],
+  providers: [DocumentService],
+  exports: [DocumentService],
 })
 export class DocumentsModule {}

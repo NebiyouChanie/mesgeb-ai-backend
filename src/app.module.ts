@@ -10,10 +10,12 @@ import { DocumentsModule } from './documents/documents.module';
 import { ChatModule } from './chat/chat.module';
 import { AuthModule } from './auth/auth.module';
 import { AuthMiddleware } from './auth/auth.middleware';
-import { DocumentAccessEntity } from './documents/entities/document-access.entity';
-import { DocumentMetaEntity } from './documents/entities/document-meta.entity';
+import { DocumentEntity } from './documents/entities/document.entity';
+import { DocumentFolderEntity } from './documents/entities/document-folder.entity';
 import { ChatSessionEntity } from './chat/entities/chat-session.entity';
 import { ChatMessageEntity } from './chat/entities/chat-message.entity';
+import { FileEntity } from './files/entities/file.entity';
+import { FileModule } from './files/file.module';
 
 @Module({
   imports: [
@@ -25,12 +27,19 @@ import { ChatMessageEntity } from './chat/entities/chat-message.entity';
       username: process.env.DB_USER,
       password: process.env.DB_PASSWORD,
       database: process.env.DB_NAME,
-      entities: [DocumentAccessEntity, DocumentMetaEntity, ChatSessionEntity, ChatMessageEntity],
+      entities: [
+        DocumentEntity,
+        DocumentFolderEntity,
+        FileEntity,
+        ChatSessionEntity,
+        ChatMessageEntity,
+      ],
       synchronize: true, // auto-creates tables — fine for MVP, disable in production
     }),
     AuthModule,
     AppConfigModule,
     SharedModule,
+    FileModule,
     VectorstoreModule,
     IngestionModule,
     AgentModule,

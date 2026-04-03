@@ -41,6 +41,18 @@ export class AppConfigService {
     return process.env.UPLOAD_DIR ?? '/tmp/knowledge-mvp-uploads';
   }
 
+  get filesStorageDir(): string {
+    return process.env.FILES_STORAGE_DIR ?? '/tmp/knowledge-files';
+  }
+
+  get filesTempDir(): string {
+    return process.env.FILES_TEMP_DIR ?? '/tmp/knowledge-uploads';
+  }
+
+  get filesMaxSizeMb(): number {
+    return parseInt(process.env.FILES_MAX_SIZE_MB ?? '100', 10);
+  }
+
   get chunkSize(): number {
     return parseInt(process.env.CHUNK_SIZE ?? '800', 10);
   }

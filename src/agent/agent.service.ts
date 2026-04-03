@@ -5,7 +5,7 @@ import { LangchainService } from '../shared/llm/langchain.service';
 import { EmbeddingService } from '../shared/llm/embedding.service';
 import { WeaviateService } from '../vectorstore/weaviate.service';
 import { AppConfigService } from '../config/config.service';
-import { DocumentAccessService } from '../documents/document-access.service';
+import { DocumentService } from '../documents/document.service';
 import { ChatHistoryService } from '../chat/chat-history.service';
 import type { AuthInfo } from '../auth/auth.types';
 import { buildAgentGraph } from './graph/graph';
@@ -32,7 +32,7 @@ export class AgentService implements OnModuleInit {
     private readonly embeddingService: EmbeddingService,
     private readonly weaviateService: WeaviateService,
     private readonly config: AppConfigService,
-    private readonly documentAccess: DocumentAccessService,
+    private readonly documentService: DocumentService,
     private readonly historyService: ChatHistoryService,
   ) {}
 
@@ -52,7 +52,7 @@ export class AgentService implements OnModuleInit {
     const resolvedSessionId = await this.historyService.getOrCreateSession(sessionId, auth);
     const history = await this.historyService.getRecentMessages(resolvedSessionId);
     const isNewSession = history.length === 0;
-    const allowedFileIds = await this.documentAccess.getAccessibleFileIds(auth.role);
+    const allowedFileIds = await this.documentService.getAccessibleFileIds(auth.role);
 
     const initialState: AgentState = {
       question,
@@ -148,7 +148,7 @@ export class AgentService implements OnModuleInit {
     docId?: string,
   ): Promise<AgentState> {
     const history = await this.historyService.getRecentMessages(sessionId);
-    const allowedFileIds = await this.documentAccess.getAccessibleFileIds(auth.role);
+    const allowedFileIds = await this.documentService.getAccessibleFileIds(auth.role);
 
     let state: AgentState = {
       question,

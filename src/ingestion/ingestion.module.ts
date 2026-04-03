@@ -10,10 +10,9 @@ import { PdfExtractor } from './extractor/pdf.extractor';
 import { TextExtractor } from './extractor/text.extractor';
 import { SharedModule } from '../shared/shared.module';
 import { VectorstoreModule } from '../vectorstore/vectorstore.module';
-import { DocumentsModule } from '../documents/documents.module';
 
 @Module({
-  imports: [SharedModule, VectorstoreModule, MulterModule, DocumentsModule],
+  imports: [SharedModule, VectorstoreModule, MulterModule],
   controllers: [IngestionController],
   providers: [
     IngestionService,

@@ -17,6 +17,8 @@ async function bootstrap() {
 
   // Ensure upload directory exists
   fs.mkdirSync(config.uploadDir, { recursive: true });
+  fs.mkdirSync(config.filesStorageDir, { recursive: true });
+  fs.mkdirSync(config.filesTempDir, { recursive: true });
 
   app.enableCors();
   app.useStaticAssets(path.join(process.cwd(), '..', 'frontend'));

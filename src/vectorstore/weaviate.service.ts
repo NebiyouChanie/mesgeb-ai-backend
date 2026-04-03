@@ -219,5 +219,22 @@ export class WeaviateService implements OnModuleInit {
         ingestedAt: item.ingestedAt,
       }));
   }
+
+  async countByDocId(docId: string): Promise<number> {
+    const result = await this.client.graphql
+      .get()
+      .withClassName(COLLECTION_NAME)
+      .withFields('docId')
+      .withWhere({
+        path: ['docId'],
+        operator: 'Equal',
+        valueText: docId,
+      })
+      .withLimit(10000)
+      .do();
+
+    const raw = result?.data?.Get?.[COLLECTION_NAME] ?? [];
+    return raw.length;
+  }
 }
 
