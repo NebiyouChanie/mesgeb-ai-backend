@@ -55,4 +55,10 @@ export class ChatHistoryService {
   async setSessionTitle(sessionId: string, title: string): Promise<void> {
     await this.sessions.update({ id: sessionId }, { title });
   }
+
+  async deleteSession(sessionId: string, userId: string): Promise<boolean> {
+    await this.messages.delete({ sessionId });
+    const result = await this.sessions.delete({ id: sessionId, userId });
+    return (result.affected ?? 0) > 0;
+  }
 }

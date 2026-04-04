@@ -77,7 +77,7 @@ export class IngestionService {
     originalFilename: string,
     onProgress?: (progress: number, message: string) => void,
   ): Promise<IngestResult> {
-    const mimeType = this.getMimeType(filePath);
+    const mimeType = this.getMimeType(originalFilename)
     const report = (progress: number, message: string) => {
       this.logger.debug(`[${docId}] ${progress}% — ${message}`);
       onProgress?.(progress, message);

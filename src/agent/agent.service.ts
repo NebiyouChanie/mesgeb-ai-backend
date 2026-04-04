@@ -95,10 +95,13 @@ export class AgentService implements OnModuleInit {
     const subject = new Subject<MessageEvent>();
     this.streams.set(resolvedSessionId, subject);
 
+    const existingHistory = await this.historyService.getRecentMessages(resolvedSessionId, 1);
+    const isNewSession = existingHistory.length === 0;
+
     await this.historyService.saveMessage(resolvedSessionId, 'human', question);
 
     // Fire and forget — runs in background while SSE stream is open
-    this.runGeneration(question, auth, resolvedSessionId, docId, subject);
+    this.runGeneration(question, auth, resolvedSessionId, docId, subject, isNewSession);
 
     return resolvedSessionId;
   }
@@ -115,6 +118,7 @@ export class AgentService implements OnModuleInit {
     sessionId: string,
     docId: string | undefined,
     subject: Subject<MessageEvent>,
+    isNewSession = false,
   ): Promise<void> {
     try {
       subject.next({ data: JSON.stringify({ type: 'start' }) });
@@ -133,6 +137,9 @@ export class AgentService implements OnModuleInit {
       subject.next({ data: JSON.stringify({ type: 'end' }) });
 
       await this.historyService.saveMessage(sessionId, 'ai', fullAnswer, state.retrievedChunks);
+      if (isNewSession) {
+        await this.historyService.setSessionTitle(sessionId, question.slice(0, 60));
+      }
     } catch (error) {
       subject.next({ data: JSON.stringify({ type: 'error', message: (error as Error).message }) });
     } finally {
