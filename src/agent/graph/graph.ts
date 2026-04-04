@@ -8,17 +8,20 @@ import { LangchainService } from '../../shared/llm/langchain.service';
 import { EmbeddingService } from '../../shared/llm/embedding.service';
 import { WeaviateService } from '../../vectorstore/weaviate.service';
 import { AppConfigService } from '../../config/config.service';
+import { createRerankNode } from './nodes/rerank.node';
+import { RerankerService } from '../../shared/reranker/reranker.service';
 
 /**
  * Builds and compiles the RAG agent graph.
  *
- * Graph flow:  embed → retrieve → grade → generate → END
+ * Graph flow:  embed → retrieve → rerank → grade → generate → END
  */
 export function buildAgentGraph(
   langchainService: LangchainService,
   embeddingService: EmbeddingService,
   weaviateService: WeaviateService,
   config: AppConfigService,
+  rerankerService: RerankerService,
 ) {
   // Chain addNode calls so TypeScript accumulates node names in N,
   // allowing addEdge / addConditionalEdges to accept those names.
@@ -38,6 +41,7 @@ export function buildAgentGraph(
   })
     .addNode('embed',    createEmbedNode(embeddingService))
     .addNode('retrieve', createRetrieveNode(weaviateService, config))
+    .addNode('rerank',   createRerankNode(rerankerService))  // no-op when COHERE_ENABLED != true
     .addNode('grade',    createGradeNode(langchainService))
     .addNode('generate', createGenerateNode(langchainService));
 
@@ -46,7 +50,8 @@ export function buildAgentGraph(
 
   // Linear edges
   graph.addEdge('embed',    'retrieve');
-  graph.addEdge('retrieve', 'grade');
+  graph.addEdge('retrieve', 'rerank');
+  graph.addEdge('rerank',   'grade');
   graph.addEdge('grade',    'generate');
   graph.addEdge('generate', END);
 

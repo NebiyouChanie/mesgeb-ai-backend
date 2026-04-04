@@ -12,8 +12,10 @@ import { buildAgentGraph } from './graph/graph';
 import { AgentState, AnswerSource } from './graph/state';
 import { createEmbedNode } from './graph/nodes/embed.node';
 import { createRetrieveNode } from './graph/nodes/retrieve.node';
+import { createRerankNode } from './graph/nodes/rerank.node';
 import { createGradeNode } from './graph/nodes/grade.node';
 import { createGenerateNodeStreaming } from './graph/nodes/generate.node';
+import { RerankerService } from '../shared/reranker/reranker.service';
 
 export interface ChatResult {
   answer: string;
@@ -34,6 +36,7 @@ export class AgentService implements OnModuleInit {
     private readonly config: AppConfigService,
     private readonly documentService: DocumentService,
     private readonly historyService: ChatHistoryService,
+    private readonly rerankerService: RerankerService,
   ) {}
 
   onModuleInit(): void {
@@ -42,6 +45,7 @@ export class AgentService implements OnModuleInit {
       this.embeddingService,
       this.weaviateService,
       this.config,
+      this.rerankerService,
     );
     this.logger.log('RAG agent graph compiled and ready');
   }
@@ -172,10 +176,12 @@ export class AgentService implements OnModuleInit {
 
     const embedNode    = createEmbedNode(this.embeddingService);
     const retrieveNode = createRetrieveNode(this.weaviateService, this.config);
+    const rerankNode   = createRerankNode(this.rerankerService);
     const gradeNode    = createGradeNode(this.langchainService);
 
     state = { ...state, ...(await embedNode(state)) };
     state = { ...state, ...(await retrieveNode(state)) };
+    state = { ...state, ...(await rerankNode(state)) };
     state = { ...state, ...(await gradeNode(state)) };
 
     return state;

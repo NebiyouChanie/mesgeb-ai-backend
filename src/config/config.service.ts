@@ -78,6 +78,19 @@ export class AppConfigService {
     return process.env.AZURE_DOC_INTEL_KEY;
   }
 
+  // ─── Cohere ────────────────────────────────────────────────────────────────
+  get cohereEnabled(): boolean {
+    return process.env.COHERE_ENABLED?.toLowerCase() === 'true';
+  }
+
+  get cohereApiKey(): string | undefined {
+    return process.env.COHERE_API_KEY;
+  }
+
+  get cohereRerankModel(): string {
+    return process.env.COHERE_RERANK_MODEL ?? 'rerank-english-v3.0';
+  }
+
   // ─── Validation ────────────────────────────────────────────────────────────
   /**
    * Call this on startup to fail fast if required config is missing.
