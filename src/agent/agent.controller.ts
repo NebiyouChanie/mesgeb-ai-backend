@@ -1,7 +1,20 @@
-import { Body, Controller, Post, Logger, Sse, Param, MessageEvent, Header } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Post,
+  Patch,
+  Logger,
+  Sse,
+  Param,
+  MessageEvent,
+  Header,
+  ParseIntPipe,
+} from '@nestjs/common';
 import { Observable } from 'rxjs';
 import { AgentService } from './agent.service';
 import { ChatRequestDto } from './dto/chat-request.dto';
+import { ChatRatingService } from '../chat/chat-rating.service';
+import { RateMessageDto } from '../chat/dto/rate-message.dto';
 import { GetAuth } from '../auth/get-auth.decorator';
 import type { AuthInfo } from '../auth/auth.types';
 
@@ -9,7 +22,10 @@ import type { AuthInfo } from '../auth/auth.types';
 export class AgentController {
   private readonly logger = new Logger(AgentController.name);
 
-  constructor(private readonly agentService: AgentService) {}
+  constructor(
+    private readonly agentService: AgentService,
+    private readonly chatRatingService: ChatRatingService,
+  ) {}
 
   // Step 1: Start the chat — saves the message, begins generation in background
   @Post()
@@ -31,5 +47,29 @@ export class AgentController {
     @GetAuth() auth: AuthInfo,
   ): Observable<MessageEvent> {
     return this.agentService.getStream(sessionId, auth.userId);
+  }
+
+  @Patch(':sessionId/messages/:messageIdx/rating')
+  async rateMessage(
+    @Param('sessionId') sessionId: string,
+    @Param('messageIdx', ParseIntPipe) messageIdx: number,
+    @Body() body: RateMessageDto,
+    @GetAuth() auth: AuthInfo,
+  ) {
+    const row = await this.chatRatingService.upsertRating(
+      auth.userId,
+      sessionId,
+      messageIdx,
+      body.rating,
+      body.comment,
+    );
+    return {
+      id: row.id,
+      sessionId: row.sessionId,
+      messageIdx: row.messageIdx,
+      rating: row.rating,
+      comment: row.comment,
+      createdAt: row.createdAt,
+    };
   }
 }

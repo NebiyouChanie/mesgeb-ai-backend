@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import type { AuthInfo } from '../auth/auth.types';
@@ -32,6 +32,20 @@ export class ChatHistoryService {
         take: limit,
       })
       .then((msgs) => msgs.reverse()); // oldest first for LLM context
+  }
+
+  /** Full chronological order (oldest first), for rating by message index. */
+  async getMessagesChronological(sessionId: string, limit = 500): Promise<ChatMessageEntity[]> {
+    return this.messages.find({
+      where: { sessionId },
+      order: { createdAt: 'ASC' },
+      take: limit,
+    });
+  }
+
+  async assertSessionOwned(sessionId: string, userId: string): Promise<void> {
+    const session = await this.sessions.findOneBy({ id: sessionId, userId });
+    if (!session) throw new NotFoundException('Session not found');
   }
 
   async saveMessage(

@@ -14,6 +14,7 @@ import { DocumentEntity } from './documents/entities/document.entity';
 import { DocumentFolderEntity } from './documents/entities/document-folder.entity';
 import { ChatSessionEntity } from './chat/entities/chat-session.entity';
 import { ChatMessageEntity } from './chat/entities/chat-message.entity';
+import { ChatRatingEntity } from './chat/entities/chat-rating.entity';
 import { FileEntity } from './files/entities/file.entity';
 import { FileModule } from './files/file.module';
 
@@ -33,6 +34,7 @@ import { FileModule } from './files/file.module';
         FileEntity,
         ChatSessionEntity,
         ChatMessageEntity,
+        ChatRatingEntity,
       ],
       synchronize: true, // auto-creates tables — fine for MVP, disable in production
     }),

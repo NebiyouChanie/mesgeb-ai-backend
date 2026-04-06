@@ -1,11 +1,15 @@
 import { Body, Controller, Delete, Get, HttpCode, NotFoundException, Param, Patch } from '@nestjs/common';
 import { ChatHistoryService } from './chat-history.service';
+import { ChatRatingService } from './chat-rating.service';
 import { GetAuth } from '../auth/get-auth.decorator';
 import type { AuthInfo } from '../auth/auth.types';
 
 @Controller('sessions')
 export class ChatController {
-  constructor(private readonly historyService: ChatHistoryService) {}
+  constructor(
+    private readonly historyService: ChatHistoryService,
+    private readonly chatRatingService: ChatRatingService,
+  ) {}
 
   @Get()
   async list(@GetAuth() auth: AuthInfo) {
@@ -15,6 +19,19 @@ export class ChatController {
   @Get(':sessionId/messages')
   async messages(@Param('sessionId') sessionId: string) {
     return this.historyService.getRecentMessages(sessionId, 100);
+  }
+
+  /** Current user's saved ratings for this session (for UI persistence across refresh). */
+  @Get(':sessionId/ratings')
+  async ratings(@Param('sessionId') sessionId: string, @GetAuth() auth: AuthInfo) {
+    const rows = await this.chatRatingService.listRatingsForSession(auth.userId, sessionId);
+    return {
+      ratings: rows.map((r) => ({
+        messageIdx: r.messageIdx,
+        rating: r.rating,
+        comment: r.comment,
+      })),
+    };
   }
 
   @Patch(':sessionId/title')
