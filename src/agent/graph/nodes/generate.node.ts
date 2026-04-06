@@ -2,6 +2,7 @@ import { LangchainService } from '../../../shared/llm/langchain.service';
 import { HumanMessage, AIMessage, SystemMessage, BaseMessage } from '@langchain/core/messages';
 import { AgentState, AnswerSource } from '../state';
 import { GENERATE_SYSTEM_PROMPT, buildGenerateUserMessage } from '../prompts';
+import type { LangfuseService, LangfuseTrace } from '../../../shared/langfuse/langfuse.service';
 
 /**
  * Generates the final answer using the retrieved chunks as context.
@@ -43,7 +44,11 @@ export function createGenerateNode(langchainService: LangchainService) {
 
 
 
-export function createGenerateNodeStreaming(langchainService: LangchainService) {
+export function createGenerateNodeStreaming(
+  langchainService: LangchainService,
+  langfuseService?: LangfuseService,
+  trace?: LangfuseTrace,
+) {
   return async function* (state: AgentState): AsyncGenerator<string> {
     const llm = langchainService.getDefaultModel();
 
@@ -51,11 +56,18 @@ export function createGenerateNodeStreaming(langchainService: LangchainService) 
       msg.role === 'human' ? new HumanMessage(msg.content) : new AIMessage(msg.content),
     );
 
-    const stream = await llm.stream([
-      new SystemMessage(GENERATE_SYSTEM_PROMPT),
-      ...historyMessages,
-      new HumanMessage(buildGenerateUserMessage(state.question, state.retrievedChunks)),
-    ] as BaseMessage[]);
+    const callbacks = langfuseService && trace
+      ? [langfuseService.getCallbackHandler(trace, 'generate')]
+      : [];
+
+    const stream = await llm.stream(
+      [
+        new SystemMessage(GENERATE_SYSTEM_PROMPT),
+        ...historyMessages,
+        new HumanMessage(buildGenerateUserMessage(state.question, state.retrievedChunks)),
+      ] as BaseMessage[],
+      callbacks.length ? { callbacks } : undefined,
+    );
 
     for await (const chunk of stream) {
       yield chunk.content.toString();

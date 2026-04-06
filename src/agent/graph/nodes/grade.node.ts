@@ -3,6 +3,7 @@ import { ModelIdentifier } from '../../../shared/llm/model.types';
 import { HumanMessage, SystemMessage } from '@langchain/core/messages';
 import { AgentState } from '../state';
 import { GRADE_PROMPT } from '../prompts';
+import type { LangfuseService, LangfuseTrace } from '../../../shared/langfuse/langfuse.service';
 
 /**
  * Grades whether the retrieved chunks are relevant to the question.
@@ -10,7 +11,11 @@ import { GRADE_PROMPT } from '../prompts';
  *
  * Uses a cheap/fast model for this since it's a binary decision.
  */
-export function createGradeNode(langchainService: LangchainService) {
+export function createGradeNode(
+  langchainService: LangchainService,
+  langfuseService?: LangfuseService,
+  trace?: LangfuseTrace,
+) {
   return async (state: AgentState): Promise<Partial<AgentState>> => {
     if (state.retrievedChunks.length === 0) {
       return { chunksAreRelevant: false };
@@ -22,12 +27,19 @@ export function createGradeNode(langchainService: LangchainService) {
 
     const llm = langchainService.getDefaultModel();
 
-    const response = await llm.invoke([
-      new SystemMessage(GRADE_PROMPT),
-      new HumanMessage(
-        `Question: ${state.question}\n\nRetrieved chunks:\n${chunksText}`,
-      ),
-    ]);
+    const callbacks = langfuseService && trace
+      ? [langfuseService.getCallbackHandler(trace, 'grade')]
+      : [];
+
+    const response = await llm.invoke(
+      [
+        new SystemMessage(GRADE_PROMPT),
+        new HumanMessage(
+          `Question: ${state.question}\n\nRetrieved chunks:\n${chunksText}`,
+        ),
+      ],
+      callbacks.length ? { callbacks } : undefined,
+    );
 
     const verdict = response.content.toString().trim().toLowerCase();
     const chunksAreRelevant = verdict.includes('relevant') && !verdict.includes('not_relevant');

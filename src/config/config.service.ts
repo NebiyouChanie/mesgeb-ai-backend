@@ -91,6 +91,15 @@ export class AppConfigService {
     return process.env.COHERE_RERANK_MODEL ?? 'rerank-english-v3.0';
   }
 
+  // ─── Langfuse ──────────────────────────────────────────────────────────────
+  get langfuse() {
+    return {
+      publicKey: process.env.LANGFUSE_PUBLIC_KEY,
+      secretKey: process.env.LANGFUSE_SECRET_KEY,
+      baseUrl:   process.env.LANGFUSE_BASE_URL,
+    };
+  }
+
   // ─── Validation ────────────────────────────────────────────────────────────
   /**
    * Call this on startup to fail fast if required config is missing.

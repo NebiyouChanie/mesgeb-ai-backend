@@ -59,6 +59,12 @@ importers:
       langchain:
         specifier: ^1.2.37
         version: 1.2.37(@langchain/core@1.1.36(openai@6.33.0(zod@4.3.6)))(openai@6.33.0(zod@4.3.6))(zod-to-json-schema@3.25.1(zod@4.3.6))
+      langfuse:
+        specifier: ^3.38.20
+        version: 3.38.20
+      langfuse-langchain:
+        specifier: ^3.38.20
+        version: 3.38.20(langchain@1.2.37(@langchain/core@1.1.36(openai@6.33.0(zod@4.3.6)))(openai@6.33.0(zod@4.3.6))(zod-to-json-schema@3.25.1(zod@4.3.6)))
       mammoth:
         specifier: ^1.12.0
         version: 1.12.0
@@ -2625,6 +2631,20 @@ packages:
     engines: {node: '>=20'}
     peerDependencies:
       '@langchain/core': ^1.1.36
+
+  langfuse-core@3.38.20:
+    resolution: {integrity: sha512-zBKVmQN/1oT5VWZUBYlWzvokIlkC/6mnpgr/2atMyTeAm+jR3ia7w2iJMjlrF5/oG8ukO1s8+LDRCzJpF1QeEA==}
+    engines: {node: '>=18'}
+
+  langfuse-langchain@3.38.20:
+    resolution: {integrity: sha512-JocqAWSoJM8NFQ2nBcdEkkT+pZZwcruqMqcs8f3ctvttjVF+ZXrv9Zr+jL7HnZGJ14+T94Qf6bRfaocJpAEhXA==}
+    engines: {node: '>=18'}
+    peerDependencies:
+      langchain: '>=0.0.157 <0.4.0'
+
+  langfuse@3.38.20:
+    resolution: {integrity: sha512-MAmBAASSzJtmK1O9HQegA1mFsQhT8Yf+OJRGvE7FXkyv3g/eiBE0glLD0Ohg3pkxhoPdggM5SejK7ue9ctlaMA==}
+    engines: {node: '>=18'}
 
   langsmith@0.5.14:
     resolution: {integrity: sha512-4CBoZQrBOO1xXMVmAcinBoqzXXUel+Irr1rMslSMz6zgz8tGXOBWxMJXdhmNK3h2j35cZgJ/q9MbjDQZGsAkMw==}
@@ -6641,6 +6661,20 @@ snapshots:
       - vue
       - ws
       - zod-to-json-schema
+
+  langfuse-core@3.38.20:
+    dependencies:
+      mustache: 4.2.0
+
+  langfuse-langchain@3.38.20(langchain@1.2.37(@langchain/core@1.1.36(openai@6.33.0(zod@4.3.6)))(openai@6.33.0(zod@4.3.6))(zod-to-json-schema@3.25.1(zod@4.3.6))):
+    dependencies:
+      langchain: 1.2.37(@langchain/core@1.1.36(openai@6.33.0(zod@4.3.6)))(openai@6.33.0(zod@4.3.6))(zod-to-json-schema@3.25.1(zod@4.3.6))
+      langfuse: 3.38.20
+      langfuse-core: 3.38.20
+
+  langfuse@3.38.20:
+    dependencies:
+      langfuse-core: 3.38.20
 
   langsmith@0.5.14(openai@6.33.0(zod@4.3.6)):
     dependencies:

@@ -39,9 +39,10 @@ export class ChatHistoryService {
     role: 'human' | 'ai',
     content: string,
     sources?: object[],
+    langfuseTraceId?: string,
   ): Promise<void> {
     await this.messages.save(
-      this.messages.create({ sessionId, role, content, sources }),
+      this.messages.create({ sessionId, role, content, sources, langfuseTraceId }),
     );
   }
 

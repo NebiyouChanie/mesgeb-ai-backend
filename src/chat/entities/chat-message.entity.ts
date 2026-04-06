@@ -17,6 +17,9 @@ export class ChatMessageEntity {
   @Column('json', { nullable: true })
   sources: object[];   // sources from AI responses
 
+  @Column({ nullable: true })
+  langfuseTraceId: string;   // Langfuse trace ID for Phase 18 rating linkage
+
   @CreateDateColumn()
   createdAt: Date;
 }

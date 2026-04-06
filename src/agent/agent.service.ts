@@ -7,6 +7,7 @@ import { WeaviateService } from '../vectorstore/weaviate.service';
 import { AppConfigService } from '../config/config.service';
 import { DocumentService } from '../documents/document.service';
 import { ChatHistoryService } from '../chat/chat-history.service';
+import { LangfuseService, LangfuseTrace } from '../shared/langfuse/langfuse.service';
 import type { AuthInfo } from '../auth/auth.types';
 import { buildAgentGraph } from './graph/graph';
 import { AgentState, AnswerSource } from './graph/state';
@@ -37,6 +38,7 @@ export class AgentService implements OnModuleInit {
     private readonly documentService: DocumentService,
     private readonly historyService: ChatHistoryService,
     private readonly rerankerService: RerankerService,
+    private readonly langfuseService: LangfuseService,
   ) {}
 
   onModuleInit(): void {
@@ -104,8 +106,11 @@ export class AgentService implements OnModuleInit {
 
     await this.historyService.saveMessage(resolvedSessionId, 'human', question);
 
+    // Create a Langfuse trace for this chat turn
+    const trace = this.langfuseService.createTrace(resolvedSessionId, question, auth.userId);
+
     // Fire and forget — runs in background while SSE stream is open
-    this.runGeneration(question, auth, resolvedSessionId, docId, subject, isNewSession);
+    this.runGeneration(question, auth, resolvedSessionId, docId, subject, isNewSession, trace);
 
     return resolvedSessionId;
   }
@@ -123,14 +128,15 @@ export class AgentService implements OnModuleInit {
     docId: string | undefined,
     subject: Subject<MessageEvent>,
     isNewSession = false,
+    trace?: LangfuseTrace,
   ): Promise<void> {
     try {
       subject.next({ data: JSON.stringify({ type: 'start' }) });
 
-      const state = await this.runPipelineToGenerate(question, auth, sessionId, docId);
+      const state = await this.runPipelineToGenerate(question, auth, sessionId, docId, trace);
 
       let fullAnswer = '';
-      const generator = createGenerateNodeStreaming(this.langchainService);
+      const generator = createGenerateNodeStreaming(this.langchainService, this.langfuseService, trace);
 
       for await (const token of generator(state)) {
         fullAnswer += token;
@@ -140,7 +146,7 @@ export class AgentService implements OnModuleInit {
       subject.next({ data: JSON.stringify({ type: 'sources', data: state.retrievedChunks }) });
       subject.next({ data: JSON.stringify({ type: 'end' }) });
 
-      await this.historyService.saveMessage(sessionId, 'ai', fullAnswer, state.retrievedChunks);
+      await this.historyService.saveMessage(sessionId, 'ai', fullAnswer, state.retrievedChunks, trace?.id);
       if (isNewSession) {
         await this.historyService.setSessionTitle(sessionId, question.slice(0, 60));
       }
@@ -149,6 +155,7 @@ export class AgentService implements OnModuleInit {
     } finally {
       subject.complete();
       this.streams.delete(sessionId);
+      await this.langfuseService.flush();
     }
   }
 
@@ -157,6 +164,7 @@ export class AgentService implements OnModuleInit {
     auth: AuthInfo,
     sessionId: string,
     docId?: string,
+    trace?: LangfuseTrace,
   ): Promise<AgentState> {
     const history = await this.historyService.getRecentMessages(sessionId);
     const allowedFileIds = await this.documentService.getAccessibleFileIds(auth.role);
@@ -177,7 +185,7 @@ export class AgentService implements OnModuleInit {
     const embedNode    = createEmbedNode(this.embeddingService);
     const retrieveNode = createRetrieveNode(this.weaviateService, this.config);
     const rerankNode   = createRerankNode(this.rerankerService);
-    const gradeNode    = createGradeNode(this.langchainService);
+    const gradeNode    = createGradeNode(this.langchainService, this.langfuseService, trace);
 
     state = { ...state, ...(await embedNode(state)) };
     state = { ...state, ...(await retrieveNode(state)) };
