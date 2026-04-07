@@ -21,6 +21,7 @@ import type { Response } from 'express';
 import { GetAuth } from '../auth/get-auth.decorator';
 import type { AuthInfo } from '../auth/auth.types';
 import { DocumentService } from './document.service';
+import type { UpdateDocumentPatch } from './document.service';
 import { FileService } from '../files/file.service';
 
 @Controller('documents')
@@ -34,8 +35,17 @@ export class DocumentsController {
   async list(
     @GetAuth() auth: AuthInfo,
     @Query('folderId') folderId?: string,
+    @Query('tags') tagsRaw?: string,
   ) {
-    return this.documentService.listFolder(auth.userId, folderId);
+    const tags = tagsRaw
+      ? tagsRaw.split(',').map((t) => t.trim().toLowerCase()).filter(Boolean)
+      : undefined;
+    return this.documentService.listFolder(auth.userId, folderId, tags);
+  }
+
+  @Get('tags')
+  async listTags(@GetAuth() auth: AuthInfo) {
+    return this.documentService.listAllTags(auth.userId);
   }
 
   @Post('upload')
@@ -111,8 +121,7 @@ export class DocumentsController {
   async update(
     @GetAuth() auth: AuthInfo,
     @Param('docId') docId: string,
-    @Body()
-    body: { docName?: string; isPublic?: boolean; allowedRoles?: string[] },
+    @Body() body: UpdateDocumentPatch,
   ) {
     return this.documentService.updateDocument(docId, auth.userId, body);
   }

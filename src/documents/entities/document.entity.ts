@@ -53,6 +53,26 @@ export class DocumentEntity {
   @Column({ type: 'text', nullable: true })
   ingestionMessage: string | null;   // "Embedding chunks 34/71"
 
+  // ── Rich metadata ──────────────────────────────────────────────────────────
+
+  @Column({ type: 'json', nullable: true })
+  tags: string[] = [];               // ["finance", "Q2-2024", "audit"]
+
+  @Column({ type: 'text', nullable: true })
+  description: string | null;       // User-provided or AI-generated summary
+
+  @Column({ type: 'date', nullable: true })
+  documentDate: Date | null;         // The date the document is *about*
+
+  @Column({ type: 'varchar', nullable: true })
+  documentType: string | null;       // "letter", "contract", "report", etc.
+
+  @Column({ type: 'varchar', nullable: true })
+  detectedLanguage: string | null;   // "am", "en", "am+en" (from VLM pipeline)
+
+  @Column({ type: 'json', nullable: true })
+  suggestedTags: string[] | null;    // LLM-suggested tags — user confirms or edits
+
   @CreateDateColumn()
   createdAt: Date;
 

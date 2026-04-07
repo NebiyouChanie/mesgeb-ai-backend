@@ -8,6 +8,17 @@ import { DocumentFolderEntity } from './entities/document-folder.entity';
 import { FileService } from '../files/file.service';
 import { WeaviateService } from '../vectorstore/weaviate.service';
 
+export interface UpdateDocumentPatch {
+  docName?: string;
+  isPublic?: boolean;
+  allowedRoles?: string[];
+  tags?: string[];
+  description?: string;
+  documentDate?: string;   // ISO date string "YYYY-MM-DD"
+  documentType?: string;
+  detectedLanguage?: string;
+}
+
 @Injectable()
 export class DocumentService {
   constructor(
@@ -110,14 +121,39 @@ export class DocumentService {
   async listFolder(
     userId: string,
     folderId?: string,
+    tags?: string[],
   ): Promise<{ folders: DocumentFolderEntity[]; documents: DocumentEntity[] }> {
     const folderWhere = folderId ? { userId, parentId: folderId } : { userId, parentId: IsNull() };
     const docWhere = folderId ? { userId, folderId } : { userId, folderId: IsNull() };
-    const [folders, documents] = await Promise.all([
+
+    const [folders, allDocs] = await Promise.all([
       this.folderRepo.find({ where: folderWhere }),
       this.docRepo.find({ where: docWhere, order: { createdAt: 'DESC' } }),
     ]);
+
+    const documents =
+      tags && tags.length > 0
+        ? allDocs.filter((d) => tags.every((t) => d.tags?.includes(t)))
+        : allDocs;
+
     return { folders, documents };
+  }
+
+  /**
+   * Returns all unique tags used across a user's documents (for autocomplete).
+   */
+  async listAllTags(userId: string): Promise<string[]> {
+    const docs = await this.docRepo.find({
+      where: { userId },
+      select: ['tags'],
+    });
+    const tagSet = new Set<string>();
+    for (const doc of docs) {
+      for (const tag of doc.tags ?? []) {
+        tagSet.add(tag);
+      }
+    }
+    return Array.from(tagSet).sort();
   }
 
   async getById(docId: string, userId: string): Promise<DocumentEntity> {
@@ -181,7 +217,7 @@ export class DocumentService {
   async updateDocument(
     docId: string,
     userId: string,
-    patch: { docName?: string; isPublic?: boolean; allowedRoles?: string[] },
+    patch: UpdateDocumentPatch,
   ): Promise<DocumentEntity> {
     const doc = await this.getById(docId, userId);
     if (typeof patch.docName === 'string' && patch.docName.trim()) {
@@ -193,7 +229,45 @@ export class DocumentService {
     if (Array.isArray(patch.allowedRoles)) {
       doc.allowedRoles = patch.allowedRoles;
     }
+    if (Array.isArray(patch.tags)) {
+      doc.tags = patch.tags.map((t) => t.trim().toLowerCase()).filter(Boolean);
+    }
+    if (typeof patch.description === 'string') {
+      doc.description = patch.description || null;
+    }
+    if (typeof patch.documentDate === 'string') {
+      doc.documentDate = patch.documentDate ? new Date(patch.documentDate) : null;
+    }
+    if (typeof patch.documentType === 'string') {
+      doc.documentType = patch.documentType || null;
+    }
+    if (typeof patch.detectedLanguage === 'string') {
+      doc.detectedLanguage = patch.detectedLanguage || null;
+    }
     return this.docRepo.save(doc);
+  }
+
+  /**
+   * Persists the full auto-analysis result produced during ingestion.
+   * suggestedTags — user can promote to `tags` via PATCH /documents/:docId.
+   * description and documentType are written directly if not already set by the user.
+   */
+  async saveAutoAnalysis(
+    docId: string,
+    result: {
+      suggestedTags: string[];
+      description: string | null;
+      documentType: string | null;
+      detectedLanguage: string | null;
+    },
+  ): Promise<void> {
+    const doc = await this.docRepo.findOne({ where: { id: docId } });
+    if (!doc) return;
+    const patch: Partial<DocumentEntity> = { suggestedTags: result.suggestedTags };
+    if (!doc.description && result.description) patch.description = result.description;
+    if (!doc.documentType && result.documentType) patch.documentType = result.documentType;
+    if (!doc.detectedLanguage && result.detectedLanguage) patch.detectedLanguage = result.detectedLanguage;
+    await this.docRepo.update(docId, patch);
   }
 
   async deleteDocument(docId: string, userId: string): Promise<void> {

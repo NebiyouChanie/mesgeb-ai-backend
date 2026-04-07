@@ -15,6 +15,8 @@ export interface IngestResult {
   pages: number;
   chunkCount: number;
   extractor: string;
+  /** First 2 000 chars of cleaned text — used for auto-tag suggestion. */
+  extractedPreview: string;
 }
 
 @Injectable()
@@ -122,12 +124,19 @@ export class IngestionService {
 
     report(100, 'Done');
     this.logger.log(`Ingestion complete: ${originalFilename} → ${chunks.length} chunks stored`);
+
+    const extractedPreview = cleanedPages
+      .map((p) => p.content)
+      .join(' ')
+      .slice(0, 2000);
+
     return {
       docId,
       filename: originalFilename,
       pages: rawPages.length,
       chunkCount: chunks.length,
       extractor: extractor.name,
+      extractedPreview,
     };
   }
 }
