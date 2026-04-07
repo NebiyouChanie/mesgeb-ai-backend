@@ -16,9 +16,8 @@ export class TextExtractor implements IExtractor {
     );
   }
 
-  async extract(filePath: string): Promise<ExtractedPage[]> {
+  async extract(filePath: string, _mimeType: string): Promise<ExtractedPage[]> {
     const content = fs.readFileSync(filePath, 'utf-8');
-    // Plain text has no page concept — treat the whole file as page 1
     return [{ pageNumber: 1, content }];
   }
 }

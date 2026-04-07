@@ -65,6 +65,23 @@ export class AppConfigService {
     return parseInt(process.env.TOP_K_RETRIEVAL ?? '5', 10);
   }
 
+  // ─── VLM ───────────────────────────────────────────────────────────────────
+  get vlmEnabled(): boolean {
+    return process.env.VLM_ENABLED?.toLowerCase() !== 'false';
+  }
+
+  get vlmModel(): string {
+    return process.env.VLM_MODEL ?? 'gemini-2.0-flash';
+  }
+
+  get vlmBatchSize(): number {
+    return parseInt(process.env.VLM_BATCH_SIZE ?? '5', 10);
+  }
+
+  get vlmMaxPages(): number {
+    return parseInt(process.env.VLM_MAX_PAGES ?? '500', 10);
+  }
+
   // ─── Extractors ────────────────────────────────────────────────────────────
   get unstructuredApiKey(): string | undefined {
     return process.env.UNSTRUCTURED_API_KEY;

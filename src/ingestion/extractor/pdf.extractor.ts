@@ -15,7 +15,7 @@ export class PdfExtractor implements IExtractor {
     );
   }
 
-  async extract(filePath: string): Promise<ExtractedPage[]> {
+  async extract(filePath: string, _mimeType: string): Promise<ExtractedPage[]> {
     this.logger.debug(`Extracting PDF: ${filePath}`);
 
     const buffer = fs.readFileSync(filePath);
@@ -34,10 +34,10 @@ export class PdfExtractor implements IExtractor {
 
   /**
    * Checks if a PDF is scanned (image-based) or digital (text-based).
-   * If avg chars per page is below threshold, it's likely a scanned PDF.
+   * If avg chars per page is below threshold, it's likely scanned.
    */
   async isScanned(filePath: string, threshold = 50): Promise<boolean> {
-    const pages = await this.extract(filePath);
+    const pages = await this.extract(filePath, 'application/pdf');
     if (pages.length === 0) return true;
 
     const avgChars = pages.reduce((sum, p) => sum + p.content.length, 0) / pages.length;

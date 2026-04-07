@@ -25,9 +25,18 @@ export const MODEL_REGISTRY: Record<ModelIdentifier, ModelRegistryEntry> = {
   // ─── Google Gemini ───────────────────────────────────────────────────────
   [ModelIdentifier.GEMINI_2_0_FLASH]: {
     identifier: ModelIdentifier.GEMINI_2_0_FLASH,
-    label: 'Gemini 2.0 Flash',
+    label: 'Gemini 2.5 Flash',
     providers: [
-      { provider: 'google', deploymentName: 'gemini-2.0-flash' },
+      { provider: 'google', deploymentName: 'gemini-2.5-flash' },
+    ],
+    capabilities: { vision: true, fast: true },
+  },
+
+  [ModelIdentifier.GEMINI_2_5_FLASH]: {
+    identifier: ModelIdentifier.GEMINI_2_5_FLASH,
+    label: 'Gemini 2.5 Flash',
+    providers: [
+      { provider: 'google', deploymentName: 'gemini-2.5-flash' },
     ],
     capabilities: { vision: true, fast: true },
   },

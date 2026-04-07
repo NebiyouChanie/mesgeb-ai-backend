@@ -9,6 +9,7 @@ import { EmbedderService } from './embedder.service';
 import { ExtractorFactory } from './extractor/extractor.factory';
 import { PdfExtractor } from './extractor/pdf.extractor';
 import { TextExtractor } from './extractor/text.extractor';
+import { VlmExtractor } from './extractor/vlm.extractor';
 import { SharedModule } from '../shared/shared.module';
 import { VectorstoreModule } from '../vectorstore/vectorstore.module';
 import { DocumentsModule } from '../documents/documents.module';
@@ -32,6 +33,7 @@ import { FileModule } from '../files/file.module';
     ExtractorFactory,
     PdfExtractor,
     TextExtractor,
+    VlmExtractor,
   ],
   exports: [IngestionService],
 })

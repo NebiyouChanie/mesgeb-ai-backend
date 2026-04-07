@@ -1,7 +1,9 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { AppConfigService } from '../../config/config.service';
 import { IExtractor } from './extractor.interface';
 import { PdfExtractor } from './pdf.extractor';
 import { TextExtractor } from './text.extractor';
+import { VlmExtractor } from './vlm.extractor';
 
 @Injectable()
 export class ExtractorFactory {
@@ -10,28 +12,55 @@ export class ExtractorFactory {
   constructor(
     private readonly pdfExtractor: PdfExtractor,
     private readonly textExtractor: TextExtractor,
-    // Add UnstructuredExtractor here in Phase 8
+    private readonly vlmExtractor: VlmExtractor,
+    private readonly config: AppConfigService,
   ) {}
 
   /**
    * Returns the appropriate extractor for the given file.
-   * Throws if no extractor supports the file type.
+   *
+   * Routing logic:
+   *   image/*            → VlmExtractor (always)
+   *   scanned PDF        → VlmExtractor (VLM_ENABLED=true, else pdf-parse returns garbage)
+   *   digital PDF        → PdfExtractor
+   *   .txt / .md         → TextExtractor
    */
-  getExtractor(filePath: string, mimeType: string): IExtractor {
-    const extractors: IExtractor[] = [
-      this.pdfExtractor,
-      this.textExtractor,
-    ];
-
-    const match = extractors.find((e) => e.canHandle(filePath, mimeType));
-
-    if (!match) {
-      throw new Error(
-        `No extractor available for file: ${filePath} (mimeType: ${mimeType})`,
-      );
+  async getExtractor(filePath: string, mimeType: string): Promise<IExtractor> {
+    if (this.isImage(mimeType)) {
+      this.logger.debug(`Image file → VLM extractor`);
+      return this.vlmExtractor;
     }
 
-    this.logger.debug(`Selected extractor "${match.name}" for: ${filePath}`);
-    return match;
+    if (this.isPdf(mimeType, filePath)) {
+      if (this.config.vlmEnabled) {
+        const scanned = await this.pdfExtractor.isScanned(filePath);
+        if (scanned) {
+          this.logger.debug(`Scanned PDF detected → VLM extractor`);
+          return this.vlmExtractor;
+        }
+      }
+      this.logger.debug(`Digital PDF → pdf-parse extractor`);
+      return this.pdfExtractor;
+    }
+
+    if (this.textExtractor.canHandle(filePath, mimeType)) {
+      this.logger.debug(`Text file → text extractor`);
+      return this.textExtractor;
+    }
+
+    throw new Error(
+      `No extractor available for: ${filePath} (mimeType: ${mimeType})`,
+    );
+  }
+
+  private isImage(mimeType: string): boolean {
+    return mimeType.startsWith('image/');
+  }
+
+  private isPdf(mimeType: string, filePath: string): boolean {
+    return (
+      mimeType === 'application/pdf' ||
+      filePath.toLowerCase().endsWith('.pdf')
+    );
   }
 }

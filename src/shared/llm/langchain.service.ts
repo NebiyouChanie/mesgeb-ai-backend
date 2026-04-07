@@ -52,6 +52,15 @@ export class LangchainService {
     return this.getModel(modelId);
   }
 
+  /**
+   * Returns a vision-capable model for VLM document extraction.
+   * Uses VLM_MODEL env var (defaults to gemini-2.0-flash).
+   */
+  getVisionModel(): BaseChatModel {
+    const modelId = this.config.vlmModel as ModelIdentifier;
+    return this.getModel(modelId);
+  }
+
   private tryCreateModel(deployment: ProviderDeployment): BaseChatModel | null {
     switch (deployment.provider) {
       case 'google': {

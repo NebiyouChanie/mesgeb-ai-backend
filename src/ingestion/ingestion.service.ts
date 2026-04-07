@@ -85,8 +85,8 @@ export class IngestionService {
 
     this.logger.log(`Starting ingestion: ${originalFilename} (docId: ${docId})`);
     report(5, 'Extracting text');
-    const extractor = this.extractorFactory.getExtractor(filePath, mimeType);
-    const rawPages = await extractor.extract(filePath);
+    const extractor = await this.extractorFactory.getExtractor(filePath, mimeType);
+    const rawPages = await extractor.extract(filePath, mimeType);
 
     report(20, 'Cleaning text');
     const cleanedPages = rawPages
