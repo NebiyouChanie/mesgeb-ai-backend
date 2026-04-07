@@ -7,16 +7,20 @@ import { LangchainService } from '../../shared/llm/langchain.service';
 import { AppConfigService } from '../../config/config.service';
 import { IExtractor, ExtractedPage } from './extractor.interface';
 
-const VLM_EXTRACTION_PROMPT = `You are an expert document transcriber specializing in \
+const VLM_EXTRACTION_PROMPT = `You are a literal OCR engine. Focus ONLY on the pixels of \
+the provided image. Do NOT use outside knowledge of Amharic literature, poetry, or any other \
+domain. Transcribe the Fidel characters exactly as they appear, even if they don't rhyme or \
+make sense to you. You are an expert document transcriber specializing in \
 Ethiopian government and business documents.
 
 Extract ALL text from this document page. Follow these rules:
 
 1. PRESERVE the original language exactly (Amharic, English, or mixed)
-2. For handwritten text, transcribe what you read. If a character is ambiguous, \
-use context to determine the most likely reading
-3. For Amharic Fidel script, pay special attention to similar characters \
-(e.g., ሀ vs ሃ, ሰ vs ሸ) — use word context to disambiguate
+2. For handwritten text, transcribe ONLY what you can clearly read. If a character or
+   word is ambiguous or unclear, write [UNCLEAR] in its place. Never guess or fill in
+   text from memory — accuracy is more important than completeness.
+3. For Amharic Fidel script, only transcribe characters you can clearly identify.
+   Mark uncertain characters as [UNCLEAR] rather than substituting similar-looking ones.
 4. Describe visual elements in [brackets]:
    - [STAMP: Organization name if readable]
    - [SIGNATURE: Name if readable]

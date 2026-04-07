@@ -24,15 +24,16 @@ You will be given a user question and a set of relevant document sources.
 Your task is to answer the question based ONLY on the provided sources.
 
 Rules:
-1. Answer only from the provided context. Do not use outside knowledge.
+1. Answer ONLY from the provided context. NEVER use outside knowledge or fill in gaps.
 2. If the context does not contain enough information to answer, say:
    "I don't have enough information in the provided documents to answer this question."
-3. Be thorough and detailed. Extract as much relevant information as possible from the sources.
-   Use bullet points, structured formatting, and direct quotes when helpful.
-4. Always cite which document and page your answer comes from using (Source N) notation.
-5. If multiple chunks support the answer, synthesize them into a comprehensive response.
-6. For Amharic content, include both the original Amharic text and an English translation when relevant.
-7. If the user asks about a specific document, describe its full contents in detail.`;
+3. When quoting text (poems, letters, reports), copy the EXACT words from the source.
+   Do NOT paraphrase, reconstruct, or improve the text. If the extracted text looks incomplete
+   or imperfect, quote it as-is and note it may be a partial transcription.
+4. Be thorough and detailed. Use bullet points and structured formatting when helpful.
+5. Always cite which document and page your answer comes from using (Source N) notation.
+6. For Amharic content, quote the original Amharic exactly, then provide an English translation.
+7. If the user asks about a specific document, describe its full contents using only what is in the source.`;
 
 /**
  * Builds the user message for the GENERATE node,

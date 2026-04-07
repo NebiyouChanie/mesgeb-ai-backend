@@ -19,12 +19,16 @@ export function createRetrieveNode(
       state.docId,
     );
 
-    const retrievedChunks: RetrievedChunk[] = results.map((r) => ({
-      content:    r.chunk.content,
-      filename:   r.chunk.filename,
-      pageNumber: r.chunk.pageNumber,
-      score:      r.score,
-    }));
+    const minScore = config.minChunkScore;
+
+    const retrievedChunks: RetrievedChunk[] = results
+      .map((r) => ({
+        content:    r.chunk.content,
+        filename:   r.chunk.filename,
+        pageNumber: r.chunk.pageNumber,
+        score:      r.score,
+      }))
+      .filter((c) => c.score >= minScore);
 
     return { retrievedChunks };
   };

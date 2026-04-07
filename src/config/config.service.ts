@@ -65,6 +65,10 @@ export class AppConfigService {
     return parseInt(process.env.TOP_K_RETRIEVAL ?? '5', 10);
   }
 
+  get minChunkScore(): number {
+    return parseFloat(process.env.MIN_CHUNK_SCORE ?? '0.55');
+  }
+
   // ─── VLM ───────────────────────────────────────────────────────────────────
   get vlmEnabled(): boolean {
     return process.env.VLM_ENABLED?.toLowerCase() !== 'false';
