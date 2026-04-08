@@ -2,10 +2,22 @@ import { Injectable, Logger } from '@nestjs/common';
 import { RecursiveCharacterTextSplitter } from '@langchain/textsplitters';
 import { AppConfigService } from '../config/config.service';
 
-export interface TextChunk {
+export interface ParentChunk {
   content: string;
   chunkIndex: number;
   pageNumber: number;
+}
+
+export interface ChildChunk {
+  content: string;
+  chunkIndex: number;
+  parentChunkIndex: number;
+  pageNumber: number;
+}
+
+export interface TwoLevelChunks {
+  parentChunks: ParentChunk[];
+  childChunks: ChildChunk[];
 }
 
 @Injectable()
@@ -15,41 +27,67 @@ export class ChunkerService {
   constructor(private readonly config: AppConfigService) {}
 
   /**
-   * Splits an array of pages into overlapping chunks.
-   * Preserves the page number of the original source for each chunk.
+   * Two-level chunking strategy:
+   *  - Parent chunks (~2500 chars): sent to the LLM for rich context
+   *  - Child chunks (~500 chars): vectorised and searched for precise matching
+   *
+   * Each child knows its parent index so we can look up the full parent
+   * context after child-level retrieval.
    */
   async chunkPages(
     pages: { pageNumber: number; content: string }[],
-  ): Promise<TextChunk[]> {
-    const splitter = new RecursiveCharacterTextSplitter({
-      chunkSize: this.config.chunkSize,
-      chunkOverlap: this.config.chunkOverlap,
+  ): Promise<TwoLevelChunks> {
+    const parentSplitter = new RecursiveCharacterTextSplitter({
+      chunkSize: this.config.parentChunkSize,
+      chunkOverlap: this.config.parentChunkOverlap,
       separators: ['\n\n', '\n', '. ', ', ', ' ', ''],
     });
 
-    const allChunks: TextChunk[] = [];
-    let globalChunkIndex = 0;
+    const childSplitter = new RecursiveCharacterTextSplitter({
+      chunkSize: this.config.childChunkSize,
+      chunkOverlap: this.config.childChunkOverlap,
+      separators: ['\n\n', '\n', '. ', ', ', ' ', ''],
+    });
+
+    const parentChunks: ParentChunk[] = [];
+    const childChunks: ChildChunk[] = [];
+    let globalParentIndex = 0;
+    let globalChildIndex = 0;
 
     for (const page of pages) {
       if (!page.content.trim()) continue;
 
-      const splits = await splitter.splitText(page.content);
+      const parentSplits = await parentSplitter.splitText(page.content);
 
-      for (const split of splits) {
-        if (!split.trim()) continue;
+      for (const parentContent of parentSplits) {
+        if (!parentContent.trim()) continue;
 
-        allChunks.push({
-          content:    split,
-          chunkIndex: globalChunkIndex++,
+        const parentChunkIndex = globalParentIndex++;
+        parentChunks.push({
+          content: parentContent,
+          chunkIndex: parentChunkIndex,
           pageNumber: page.pageNumber,
         });
+
+        const childSplits = await childSplitter.splitText(parentContent);
+
+        for (const childContent of childSplits) {
+          if (!childContent.trim()) continue;
+
+          childChunks.push({
+            content: childContent,
+            chunkIndex: globalChildIndex++,
+            parentChunkIndex,
+            pageNumber: page.pageNumber,
+          });
+        }
       }
     }
 
     this.logger.debug(
-      `Chunked ${pages.length} pages into ${allChunks.length} chunks`,
+      `Chunked ${pages.length} pages → ${parentChunks.length} parent chunks, ${childChunks.length} child chunks`,
     );
 
-    return allChunks;
+    return { parentChunks, childChunks };
   }
 }

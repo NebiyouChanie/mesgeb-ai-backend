@@ -53,12 +53,25 @@ export class AppConfigService {
     return parseInt(process.env.FILES_MAX_SIZE_MB ?? '100', 10);
   }
 
-  get chunkSize(): number {
-    return parseInt(process.env.CHUNK_SIZE ?? '800', 10);
+  get parentChunkSize(): number {
+    return parseInt(process.env.PARENT_CHUNK_SIZE ?? '2500', 10);
   }
 
-  get chunkOverlap(): number {
-    return parseInt(process.env.CHUNK_OVERLAP ?? '150', 10);
+  get parentChunkOverlap(): number {
+    return parseInt(process.env.PARENT_CHUNK_OVERLAP ?? '200', 10);
+  }
+
+  get childChunkSize(): number {
+    return parseInt(process.env.CHILD_CHUNK_SIZE ?? '500', 10);
+  }
+
+  get childChunkOverlap(): number {
+    return parseInt(process.env.CHILD_CHUNK_OVERLAP ?? '50', 10);
+  }
+
+  /** How many child chunks to retrieve before the parent lookup step. */
+  get topKChildSearch(): number {
+    return parseInt(process.env.TOP_K_CHILD_SEARCH ?? '20', 10);
   }
 
   get topKRetrieval(): number {

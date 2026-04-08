@@ -1,8 +1,15 @@
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { v4 as uuidv4 } from 'uuid';
 import weaviate, { WeaviateClient } from 'weaviate-ts-client';
 import { AppConfigService } from '../config/config.service';
+import { EmbeddedChildChunk } from '../ingestion/embedder.service';
+import { ParentChunk } from '../ingestion/chunker.service';
 
-export interface DocumentChunk {
+// ─── Public interfaces ────────────────────────────────────────────────────────
+
+export interface StoredParentChunk {
+  /** Weaviate object UUID — used as the link key from child chunks. */
+  id: string;
   docId: string;
   filename: string;
   content: string;
@@ -12,16 +19,16 @@ export interface DocumentChunk {
   ingestedAt: string;
 }
 
-export interface ChunkWithVector extends DocumentChunk {
-  vector: number[];
-}
-
 export interface SearchResult {
-  chunk: DocumentChunk;
+  chunk: StoredParentChunk;
   score: number;
 }
 
-const COLLECTION_NAME = 'DocumentChunk';
+// ─── Collection names ─────────────────────────────────────────────────────────
+
+// Weaviate auto-capitalises the first letter of every class name.
+const PARENT_COLLECTION = 'Doc_parent_chunks';
+const CHILD_COLLECTION  = 'Doc_child_chunks';
 
 @Injectable()
 export class WeaviateService implements OnModuleInit {
@@ -30,90 +37,161 @@ export class WeaviateService implements OnModuleInit {
 
   constructor(private readonly config: AppConfigService) {}
 
-  /**
-   * OnModuleInit runs automatically when the module is loaded.
-   * We use it to connect to Weaviate and ensure the schema exists.
-   */
   async onModuleInit(): Promise<void> {
     this.client = weaviate.client({
       scheme: 'http',
       host: `${this.config.weaviateHost}:${this.config.weaviatePort}`,
     });
 
-    await this.ensureCollectionExists();
+    await this.ensureCollections();
     this.logger.log('Weaviate connected and schema ready');
   }
 
-  /**
-   * Creates the DocumentChunk collection if it does not exist yet.
-   * Safe to call on every startup — it checks first.
-   */
-  private async ensureCollectionExists(): Promise<void> {
+  // ─── Schema ──────────────────────────────────────────────────────────────────
+
+  private async ensureCollections(): Promise<void> {
+    await this.ensureCollection(PARENT_COLLECTION, [
+      { name: 'docId',       dataType: ['text'] },
+      { name: 'filename',    dataType: ['text'] },
+      { name: 'content',     dataType: ['text'] },
+      { name: 'pageNumber',  dataType: ['int']  },
+      { name: 'chunkIndex',  dataType: ['int']  },
+      { name: 'extractor',   dataType: ['text'] },
+      { name: 'ingestedAt',  dataType: ['date'] },
+    ], false);  // no vector — parents are fetched by UUID, not searched
+
+    await this.ensureCollection(CHILD_COLLECTION, [
+      { name: 'docId',            dataType: ['text'] },
+      { name: 'parentChunkId',    dataType: ['text'] },
+      { name: 'content',          dataType: ['text'] },
+      { name: 'pageNumber',       dataType: ['int']  },
+      { name: 'chunkIndex',       dataType: ['int']  },
+      { name: 'parentChunkIndex', dataType: ['int']  },
+    ], true);   // vectorised — this is what gets searched
+  }
+
+  private async ensureCollection(
+    name: string,
+    properties: { name: string; dataType: string[] }[],
+    _vectorized: boolean,
+  ): Promise<void> {
     try {
-      // Check if the class already exists
-      await this.client.schema.classGetter().withClassName(COLLECTION_NAME).do();
-      this.logger.debug(`Collection "${COLLECTION_NAME}" already exists`);
+      await this.client.schema.classGetter().withClassName(name).do();
+      this.logger.debug(`Collection "${name}" already exists`);
+      return;
     } catch {
-      // Does not exist — create it
-      this.logger.log(`Creating collection "${COLLECTION_NAME}"...`);
+      // Collection does not exist — fall through to create it
+    }
 
+    try {
+      this.logger.log(`Creating collection "${name}"...`);
       await this.client.schema.classCreator().withClass({
-        class: COLLECTION_NAME,
+        class: name,
         vectorizer: 'none',   // we supply our own vectors
-        properties: [
-          { name: 'docId',      dataType: ['text']   },
-          { name: 'filename',   dataType: ['text']   },
-          { name: 'content',    dataType: ['text']   },
-          { name: 'pageNumber', dataType: ['int']    },
-          { name: 'chunkIndex', dataType: ['int']    },
-          { name: 'extractor',  dataType: ['text']   },
-          { name: 'ingestedAt', dataType: ['date']   },
-        ],
+        properties,
       }).do();
-
-      this.logger.log(`Collection "${COLLECTION_NAME}" created`);
+      this.logger.log(`Collection "${name}" created`);
+    } catch (err: any) {
+      // Weaviate auto-capitalises class names; a concurrent restart or prior
+      // run may have already created the collection between the check and here.
+      if ((err?.message as string ?? '').toLowerCase().includes('already exists')) {
+        this.logger.debug(`Collection "${name}" already exists (created on prior run)`);
+        return;
+      }
+      throw err;
     }
   }
 
-  /**
-   * Stores an array of chunks (each with its vector) into Weaviate.
-   * Uses batch insertion for performance.
-   */
-  async addChunks(chunks: ChunkWithVector[]): Promise<void> {
-    if (chunks.length === 0) return;
+  // ─── Write ───────────────────────────────────────────────────────────────────
 
-    const objects = chunks.map((chunk) => ({
-      class: COLLECTION_NAME,
-      vector: chunk.vector,
+  /**
+   * Stores parent chunks (no vector) and child chunks (with vector) for a document.
+   * Parent UUIDs are generated here and threaded into the child records so the
+   * child→parent link can be resolved at search time.
+   */
+  async addParentAndChildChunks(
+    docId: string,
+    filename: string,
+    parentChunks: ParentChunk[],
+    embeddedChildren: EmbeddedChildChunk[],
+    extractor: string,
+    ingestedAt: string,
+  ): Promise<void> {
+    if (parentChunks.length === 0) return;
+
+    // Assign stable UUIDs to every parent chunk upfront
+    const parentIds: string[] = parentChunks.map(() => uuidv4());
+
+    // Store parent chunks (no vectors)
+    const parentObjects = parentChunks.map((p, i) => ({
+      class: PARENT_COLLECTION,
+      id: parentIds[i],
+      vector: [],       // weaviate-ts-client ignores empty vector when schema uses none
       properties: {
-        docId:      chunk.docId,
-        filename:   chunk.filename,
-        content:    chunk.content,
-        pageNumber: chunk.pageNumber,
-        chunkIndex: chunk.chunkIndex,
-        extractor:  chunk.extractor,
-        ingestedAt: chunk.ingestedAt,
+        docId,
+        filename,
+        content:    p.content,
+        pageNumber: p.pageNumber,
+        chunkIndex: p.chunkIndex,
+        extractor,
+        ingestedAt,
       },
     }));
 
-    const result = await this.client.batch
+    const parentResult = await this.client.batch
       .objectsBatcher()
-      .withObjects(...objects)
+      .withObjects(...parentObjects)
       .do();
 
-    // Check for errors in the batch result
-    const errors = result.filter((r) => r.result?.errors);
-    if (errors.length > 0) {
-      this.logger.error(`${errors.length} chunks failed to store`, errors);
+    const parentErrors = parentResult.filter((r: any) => r.result?.errors);
+    if (parentErrors.length > 0) {
+      this.logger.error(`${parentErrors.length} parent chunks failed to store`);
     }
 
-    this.logger.debug(`Stored ${chunks.length} chunks for docId: ${chunks[0].docId}`);
+    // Store child chunks (with vectors), linking each to its parent UUID
+    const childObjects = embeddedChildren.map((c) => ({
+      class: CHILD_COLLECTION,
+      id: uuidv4(),
+      vector: c.vector,
+      properties: {
+        docId,
+        parentChunkId:    parentIds[c.parentChunkIndex],
+        content:          c.content,
+        pageNumber:       c.pageNumber,
+        chunkIndex:       c.chunkIndex,
+        parentChunkIndex: c.parentChunkIndex,
+      },
+    }));
+
+    const BATCH_SIZE = 100;
+    for (let i = 0; i < childObjects.length; i += BATCH_SIZE) {
+      const batch = childObjects.slice(i, i + BATCH_SIZE);
+      const childResult = await this.client.batch
+        .objectsBatcher()
+        .withObjects(...batch)
+        .do();
+
+      const childErrors = childResult.filter((r: any) => r.result?.errors);
+      if (childErrors.length > 0) {
+        this.logger.error(`${childErrors.length} child chunks failed to store in batch`);
+      }
+    }
+
+    this.logger.debug(
+      `Stored ${parentChunks.length} parent + ${embeddedChildren.length} child chunks for docId: ${docId}`,
+    );
   }
 
+  // ─── Search ──────────────────────────────────────────────────────────────────
+
   /**
-   * Searches for the most similar chunks to the given query vector.
-   * allowedFileIds restricts results to documents the user may access.
-   * Optionally filters further by a specific docId.
+   * Child→Parent retrieval:
+   *  1. Search doc_child_chunks by vector (topKChildSearch candidates)
+   *  2. Collect unique parentChunkIds from results
+   *  3. Fetch the corresponding parent chunks by UUID
+   *  4. Return parent chunks ordered by the best child score seen for each parent
+   *
+   * The caller receives rich parent context; the LLM never sees tiny child snippets.
    */
   async search(
     queryText: string,
@@ -122,17 +200,9 @@ export class WeaviateService implements OnModuleInit {
     allowedFileIds: string[],
     docId?: string,
   ): Promise<SearchResult[]> {
-    // No accessible files → return nothing immediately
     if (allowedFileIds.length === 0) return [];
 
-    let query = this.client.graphql
-      .get()
-      .withClassName(COLLECTION_NAME)
-      .withHybrid({ query: queryText, vector: queryVector, alpha: 0.55 })
-      .withLimit(topK)
-      .withFields('docId filename content pageNumber chunkIndex extractor _additional { score }');
-
-    // Build the access-control filter
+    // ── Step 1: search child chunks ───────────────────────────────────────────
     const accessFilter =
       allowedFileIds.length === 1
         ? { path: ['docId'], operator: 'Equal' as const, valueText: allowedFileIds[0] }
@@ -145,75 +215,136 @@ export class WeaviateService implements OnModuleInit {
             })),
           };
 
-    if (docId) {
-      // Intersect: must be in allowedFileIds AND match the requested docId
-      query = query.withWhere({
-        operator: 'And' as const,
-        operands: [
-          accessFilter,
-          { path: ['docId'], operator: 'Equal' as const, valueText: docId },
-        ],
-      });
-    } else {
-      query = query.withWhere(accessFilter);
+    const whereFilter = docId
+      ? {
+          operator: 'And' as const,
+          operands: [
+            accessFilter,
+            { path: ['docId'], operator: 'Equal' as const, valueText: docId },
+          ],
+        }
+      : accessFilter;
+
+    let childQuery = this.client.graphql
+      .get()
+      .withClassName(CHILD_COLLECTION)
+      .withHybrid({ query: queryText, vector: queryVector, alpha: 0.55 })
+      .withLimit(this.config.topKChildSearch)
+      .withWhere(whereFilter)
+      .withFields('docId parentChunkId pageNumber chunkIndex _additional { id score }');
+
+    const childResult = await childQuery.do();
+    const childHits: any[] = childResult?.data?.Get?.[CHILD_COLLECTION] ?? [];
+
+    if (childHits.length === 0) return [];
+
+    // ── Step 2: collect unique parent IDs, keeping best child score per parent ─
+    const parentScoreMap = new Map<string, number>();
+    for (const hit of childHits) {
+      const pid: string = hit.parentChunkId;
+      const score: number = hit._additional?.score ?? 0;
+      if (!parentScoreMap.has(pid) || score > parentScoreMap.get(pid)!) {
+        parentScoreMap.set(pid, score);
+      }
     }
 
-    const result = await query.do();
-    const raw = result?.data?.Get?.[COLLECTION_NAME] ?? [];
+    // Sort parent IDs by descending best child score, take topK
+    const rankedParentIds = [...parentScoreMap.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, topK)
+      .map(([id]) => id);
 
-    return raw.map((item: any) => ({
-      chunk: {
-        docId:      item.docId,
-        filename:   item.filename,
-        content:    item.content,
-        pageNumber: item.pageNumber,
-        chunkIndex: item.chunkIndex,
-        extractor:  item.extractor,
-        ingestedAt: item.ingestedAt,
-      },
-      score: item._additional?.score ?? 0,
-    }));
+    // ── Step 3: fetch parent chunks by UUID ───────────────────────────────────
+    const parentFetches = rankedParentIds.map((pid) =>
+      this.client.data
+        .getterById()
+        .withClassName(PARENT_COLLECTION)
+        .withId(pid)
+        .do()
+        .catch(() => null),
+    );
+
+    const parentObjects = await Promise.all(parentFetches);
+
+    // ── Step 4: assemble results ──────────────────────────────────────────────
+    const results: SearchResult[] = [];
+
+    for (let i = 0; i < rankedParentIds.length; i++) {
+      const pid = rankedParentIds[i];
+      const obj = parentObjects[i];
+      if (!obj) continue;
+
+      const props = obj.properties as any;
+      results.push({
+        chunk: {
+          id:         pid,
+          docId:      props.docId      ?? '',
+          filename:   props.filename   ?? '',
+          content:    props.content    ?? '',
+          pageNumber: props.pageNumber ?? 0,
+          chunkIndex: props.chunkIndex ?? 0,
+          extractor:  props.extractor  ?? '',
+          ingestedAt: props.ingestedAt ?? '',
+        },
+        score: parentScoreMap.get(pid) ?? 0,
+      });
+    }
+
+    return results;
   }
 
+  // ─── Delete ──────────────────────────────────────────────────────────────────
+
   /**
-   * Deletes all chunks belonging to a specific document.
+   * Removes all parent and child chunks for a document.
+   * Each collection is deleted independently — if one doesn't exist yet
+   * (e.g. a document ingested before the schema migration) we log a warning
+   * and continue rather than crashing the delete request.
    */
   async deleteByDocId(docId: string): Promise<void> {
-    await this.client.batch
-      .objectsBatchDeleter()
-      .withClassName(COLLECTION_NAME)
-      .withWhere({
-        path: ['docId'],
-        operator: 'Equal',
-        valueText: docId,
-      })
-      .do();
+    const whereDocId = {
+      path: ['docId'],
+      operator: 'Equal' as const,
+      valueText: docId,
+    };
+
+    for (const collection of [CHILD_COLLECTION, PARENT_COLLECTION]) {
+      try {
+        await this.client.batch
+          .objectsBatchDeleter()
+          .withClassName(collection)
+          .withWhere(whereDocId)
+          .do();
+      } catch (err: any) {
+        this.logger.warn(
+          `deleteByDocId: skipping "${collection}" for docId ${docId} — ${(err as Error).message}`,
+        );
+      }
+    }
 
     this.logger.debug(`Deleted all chunks for docId: ${docId}`);
   }
 
-  /**
-   * Returns a list of distinct documents (one entry per docId).
-   */
+  // ─── Utility ─────────────────────────────────────────────────────────────────
+
   async listDocuments(): Promise<{ docId: string; filename: string; ingestedAt: string }[]> {
     const result = await this.client.graphql
       .get()
-      .withClassName(COLLECTION_NAME)
+      .withClassName(PARENT_COLLECTION)
       .withFields('docId filename ingestedAt')
       .withLimit(1000)
       .do();
 
-    const raw = result?.data?.Get?.[COLLECTION_NAME] ?? [];
+    const raw: any[] = result?.data?.Get?.[PARENT_COLLECTION] ?? [];
 
-    // Deduplicate by docId — Weaviate returns one row per chunk
     const seen = new Set<string>();
     return raw
-      .filter((item: any) => {
+      .filter((item) => {
         if (seen.has(item.docId)) return false;
         seen.add(item.docId);
         return true;
       })
-      .map((item: any) => ({
+      .map((item) => ({
         docId:      item.docId,
         filename:   item.filename,
         ingestedAt: item.ingestedAt,
@@ -223,18 +354,17 @@ export class WeaviateService implements OnModuleInit {
   async countByDocId(docId: string): Promise<number> {
     const result = await this.client.graphql
       .get()
-      .withClassName(COLLECTION_NAME)
+      .withClassName(CHILD_COLLECTION)
       .withFields('docId')
       .withWhere({
         path: ['docId'],
-        operator: 'Equal',
+        operator: 'Equal' as const,
         valueText: docId,
       })
       .withLimit(10000)
       .do();
 
-    const raw = result?.data?.Get?.[COLLECTION_NAME] ?? [];
+    const raw: any[] = result?.data?.Get?.[CHILD_COLLECTION] ?? [];
     return raw.length;
   }
 }
-

@@ -6,25 +6,25 @@ async function test() {
   const app = await NestFactory.createApplicationContext(AppModule);
   const weaviate = app.get(WeaviateService);
 
-  // Test 1: Insert a fake chunk
-  console.log('\n--- Inserting test chunk ---');
-  await weaviate.addChunks([{
-    docId:      'test-doc-001',
-    filename:   'test.pdf',
-    content:    'The procurement policy requires three quotes for any purchase over 500 EUR.',
-    pageNumber: 1,
-    chunkIndex: 0,
-    extractor:  'test',
-    ingestedAt: new Date().toISOString(),
-    vector:     Array(768).fill(0).map(() => Math.random() - 0.5),
-  }]);
+  const fakeVector = Array(768).fill(0).map(() => Math.random() - 0.5);
+
+  // Test 1: Insert a parent + child pair
+  console.log('\n--- Inserting test parent/child chunks ---');
+  await weaviate.addParentAndChildChunks(
+    'test-doc-001',
+    'test.pdf',
+    [{ content: 'The procurement policy requires three quotes for any purchase over 500 EUR. Additional context about the procurement process goes here.', chunkIndex: 0, pageNumber: 1 }],
+    [{ content: 'The procurement policy requires three quotes for any purchase over 500 EUR.', chunkIndex: 0, parentChunkIndex: 0, pageNumber: 1, vector: fakeVector }],
+    'test',
+    new Date().toISOString(),
+  );
   console.log('Inserted successfully');
 
   // Test 2: Search
   console.log('\n--- Searching ---');
   const results = await weaviate.search(
     'procurement policy quotes',
-    Array(768).fill(0).map(() => Math.random() - 0.5),
+    fakeVector,
     3,
     ['test-doc-001'],
   );

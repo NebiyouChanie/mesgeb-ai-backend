@@ -99,31 +99,29 @@ export class IngestionService {
       .filter((page) => page.content.length > 20);
 
     report(35, 'Chunking text');
-    const chunks = await this.chunker.chunkPages(cleanedPages);
-    if (chunks.length === 0) {
+    const { parentChunks, childChunks } = await this.chunker.chunkPages(cleanedPages);
+    if (parentChunks.length === 0) {
       throw new Error('No content extracted from document. Is the file empty or unreadable?');
     }
 
-    report(50, `Embedding ${chunks.length} chunks`);
-    const embeddedChunks = await this.embedder.embedChunks(chunks);
+    report(50, `Embedding ${childChunks.length} child chunks`);
+    const embeddedChildren = await this.embedder.embedChunks(childChunks);
 
-    report(80, `Storing ${chunks.length} chunks`);
+    report(80, `Storing ${parentChunks.length} parent + ${childChunks.length} child chunks`);
     const ingestedAt = new Date().toISOString();
-    await this.weaviate.addChunks(
-      embeddedChunks.map((chunk) => ({
-        docId,
-        filename: originalFilename,
-        content: chunk.content,
-        pageNumber: chunk.pageNumber,
-        chunkIndex: chunk.chunkIndex,
-        extractor: extractor.name,
-        ingestedAt,
-        vector: chunk.vector,
-      })),
+    await this.weaviate.addParentAndChildChunks(
+      docId,
+      originalFilename,
+      parentChunks,
+      embeddedChildren,
+      extractor.name,
+      ingestedAt,
     );
 
     report(100, 'Done');
-    this.logger.log(`Ingestion complete: ${originalFilename} → ${chunks.length} chunks stored`);
+    this.logger.log(
+      `Ingestion complete: ${originalFilename} → ${parentChunks.length} parent, ${childChunks.length} child chunks stored`,
+    );
 
     const extractedPreview = cleanedPages
       .map((p) => p.content)
@@ -134,7 +132,7 @@ export class IngestionService {
       docId,
       filename: originalFilename,
       pages: rawPages.length,
-      chunkCount: chunks.length,
+      chunkCount: childChunks.length,
       extractor: extractor.name,
       extractedPreview,
     };
