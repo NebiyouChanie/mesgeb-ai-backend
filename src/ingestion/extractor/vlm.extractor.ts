@@ -6,6 +6,7 @@ import { HumanMessage } from '@langchain/core/messages';
 import { LangchainService } from '../../shared/llm/langchain.service';
 import { AppConfigService } from '../../config/config.service';
 import { IExtractor, ExtractedPage } from './extractor.interface';
+import { ImagePreprocessorService } from './scan/image-preprocessor.service';
 
 const VLM_EXTRACTION_PROMPT = `You are a literal OCR engine. Focus ONLY on the pixels of \
 the provided image. Do NOT use outside knowledge of Amharic literature, poetry, or any other \
@@ -16,16 +17,25 @@ Ethiopian government and business documents.
 Extract ALL text from this document page. Follow these rules:
 
 1. PRESERVE the original language exactly (Amharic, English, or mixed)
-2. For handwritten text, transcribe ONLY what you can clearly read. If a character or
-   word is ambiguous or unclear, write [UNCLEAR] in its place. Never guess or fill in
-   text from memory — accuracy is more important than completeness.
-3. For Amharic Fidel script, only transcribe characters you can clearly identify.
-   Mark uncertain characters as [UNCLEAR] rather than substituting similar-looking ones.
+2. For handwritten text — including filled-in form fields, signatures, dates, and
+   any other pen/pencil writing — you MUST use this exact format:
+     [HAND_WRITTEN: <transcribed value>]
+   Use this marker for ALL handwriting, even when you can read it clearly.
+   If a handwritten character is ambiguous or unclear, use:
+     [HAND_WRITTEN: [UNCLEAR]]
+   NEVER transcribe handwriting as plain text — always wrap it in [HAND_WRITTEN: …].
+   Examples:
+     • A handwritten date:      [HAND_WRITTEN: ሐምሌ 5/2015]
+     • A handwritten amount:    [HAND_WRITTEN: 4,500.00]
+     • A signature you can read:[HAND_WRITTEN: አቶ ይማም ሥዩም]
+     • An unclear signature:    [HAND_WRITTEN: [UNCLEAR]]
+3. For Amharic Fidel script that is PRINTED (not handwritten), transcribe each
+   character exactly as it appears. Mark uncertain printed characters as [UNCLEAR].
 4. Describe visual elements in [brackets]:
-   - [STAMP: Organization name if readable]
-   - [SIGNATURE: Name if readable]
+   - [STAMP: Organisation name if readable]
+   - [SIGNATURE: Name if readable] — only for stamps/seals, not handwritten signatures
    - [LOGO: Description]
-   - [TABLE: rows x cols summary]
+   - [TABLE: rows × cols summary]
 5. Preserve document structure: headers, paragraphs, lists, tables
 6. For tables, use markdown table format
 7. Note the language of each section if the page mixes languages
@@ -45,6 +55,7 @@ export class VlmExtractor implements IExtractor {
   constructor(
     private readonly langchainService: LangchainService,
     private readonly config: AppConfigService,
+    private readonly preprocessor: ImagePreprocessorService,
   ) {}
 
   canHandle(filePath: string, mimeType: string): boolean {
@@ -104,9 +115,12 @@ export class VlmExtractor implements IExtractor {
     mimeType: string,
   ): Promise<PageImage[]> {
     if (mimeType.startsWith('image/')) {
-      const buffer = fs.readFileSync(filePath);
-      const ext = path.extname(filePath).replace('.', '') || 'png';
-      const base64DataUrl = `data:image/${ext};base64,${buffer.toString('base64')}`;
+      const raw = fs.readFileSync(filePath);
+      const preprocessed = this.config.scanPreprocessingEnabled
+        ? await this.preprocessor.preprocess(raw)
+        : raw;
+
+      const base64DataUrl = `data:image/png;base64,${preprocessed.toString('base64')}`;
       return [{ pageNumber: 1, base64DataUrl }];
     }
 
@@ -121,13 +135,23 @@ export class VlmExtractor implements IExtractor {
       savePath: tempDir,
     });
 
-    // pdf2pic requires knowing the page count first; use bulk convert
     const output = await converter.bulk(-1, { responseType: 'base64' });
 
-    return output.map((result, idx) => ({
-      pageNumber: idx + 1,
-      base64DataUrl: `data:image/png;base64,${result.base64 ?? ''}`,
-    }));
+    const pages: PageImage[] = [];
+    for (let idx = 0; idx < output.length; idx++) {
+      const result = output[idx];
+      const rawBuffer = Buffer.from(result.base64 ?? '', 'base64');
+      const imageBuffer = this.config.scanPreprocessingEnabled
+        ? await this.preprocessor.preprocess(rawBuffer)
+        : rawBuffer;
+
+      pages.push({
+        pageNumber: idx + 1,
+        base64DataUrl: `data:image/png;base64,${imageBuffer.toString('base64')}`,
+      });
+    }
+
+    return pages;
   }
 
   private async extractPage(page: PageImage): Promise<ExtractedPage> {
@@ -153,7 +177,6 @@ export class VlmExtractor implements IExtractor {
   }
 
   private detectLanguage(text: string): 'amharic' | 'english' | 'mixed' {
-    // Amharic Ethiopic Unicode block: U+1200–U+137F
     const amharicChars = (text.match(/[\u1200-\u137F]/g) ?? []).length;
     const latinChars = (text.match(/[a-zA-Z]/g) ?? []).length;
     const total = amharicChars + latinChars;
@@ -166,9 +189,11 @@ export class VlmExtractor implements IExtractor {
     return 'mixed';
   }
 
+  /**
+   * Reliable handwriting detection: checks for the [HAND_WRITTEN: …] marker
+   * that the updated VLM prompt instructs the model to use for all handwriting.
+   */
   private detectHandwriting(text: string): boolean {
-    // The VLM prompt instructs it to mention handwriting explicitly
-    return /handwrit|handwritten|written by hand/i.test(text);
+    return /\[HAND_WRITTEN:/i.test(text);
   }
-
 }

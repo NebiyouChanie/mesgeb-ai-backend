@@ -134,6 +134,16 @@ export class AppConfigService {
     };
   }
 
+  // ─── Scan preprocessing ────────────────────────────────────────────────────
+  /**
+   * Whether to apply image preprocessing (background subtraction, contrast
+   * stretch, bilateral filter, sharpen) before sending images to the VLM.
+   * Enabled by default — set SCAN_PREPROCESSING_ENABLED=false to disable.
+   */
+  get scanPreprocessingEnabled(): boolean {
+    return process.env.SCAN_PREPROCESSING_ENABLED?.toLowerCase() !== 'false';
+  }
+
   // ─── Validation ────────────────────────────────────────────────────────────
   /**
    * Call this on startup to fail fast if required config is missing.

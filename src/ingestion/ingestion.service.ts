@@ -73,6 +73,84 @@ export class IngestionService {
     return map[ext] ?? 'application/octet-stream';
   }
 
+  /**
+   * Runs ONLY the extraction step (no clean/chunk/embed/store).
+   * Used by the ingestion worker to check for handwritten content before
+   * deciding whether to route to HITL or proceed directly.
+   */
+  async extractOnly(
+    filePath: string,
+    originalFilename: string,
+  ): Promise<import('./extractor/extractor.interface').ExtractedPage[]> {
+    const mimeType = this.getMimeType(originalFilename);
+    const extractor = await this.extractorFactory.getExtractor(filePath, mimeType);
+    return extractor.extract(filePath, mimeType);
+  }
+
+  /**
+   * Runs the ingestion pipeline from pre-extracted (and HITL-confirmed) pages.
+   * Skips the extraction step — starts at clean → chunk → embed → store.
+   * Called by HitlController after the reviewer confirms the transcription.
+   */
+  async ingestFromPages(
+    docId: string,
+    originalFilename: string,
+    pages: { pageNumber: number; content: string }[],
+    onProgress?: (progress: number, message: string) => void,
+  ): Promise<IngestResult> {
+    const report = (progress: number, message: string) => {
+      this.logger.debug(`[${docId}] ${progress}% — ${message}`);
+      onProgress?.(progress, message);
+    };
+
+    report(20, 'Cleaning text');
+    const cleanedPages = pages
+      .map((page) => ({
+        pageNumber: page.pageNumber,
+        content: this.cleaner.clean(page.content),
+      }))
+      .filter((page) => page.content.length > 20);
+
+    report(35, 'Chunking text');
+    const { parentChunks, childChunks } = await this.chunker.chunkPages(cleanedPages);
+    if (parentChunks.length === 0) {
+      throw new Error('No content extracted from document after HITL review. Is the confirmed text empty?');
+    }
+
+    report(50, `Embedding ${childChunks.length} child chunks`);
+    const embeddedChildren = await this.embedder.embedChunks(childChunks);
+
+    report(80, `Storing ${parentChunks.length} parent + ${childChunks.length} child chunks`);
+    const ingestedAt = new Date().toISOString();
+    await this.weaviate.addParentAndChildChunks(
+      docId,
+      originalFilename,
+      parentChunks,
+      embeddedChildren,
+      'vlm+hitl',
+      ingestedAt,
+    );
+
+    report(100, 'Done');
+    this.logger.log(
+      `HITL ingestion complete: ${originalFilename} → ${parentChunks.length} parent, ${childChunks.length} child chunks`,
+    );
+
+    const extractedPreview = cleanedPages
+      .map((p) => p.content)
+      .join(' ')
+      .slice(0, 2000);
+
+    return {
+      docId,
+      filename: originalFilename,
+      pages: pages.length,
+      chunkCount: childChunks.length,
+      extractor: 'vlm+hitl',
+      extractedPreview,
+    };
+  }
+
   private async ingestToDocId(
     docId: string,
     filePath: string,

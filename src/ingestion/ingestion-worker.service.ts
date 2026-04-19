@@ -4,6 +4,7 @@ import { DocumentService } from '../documents/document.service';
 import { FileService } from '../files/file.service';
 import { IngestionService } from './ingestion.service';
 import { LangchainService } from '../shared/llm/langchain.service';
+import { HitlService } from '../hitl/hitl.service';
 
 @Injectable()
 export class IngestionWorkerService implements OnModuleInit {
@@ -15,6 +16,8 @@ export class IngestionWorkerService implements OnModuleInit {
     private readonly fileService: FileService,
     private readonly ingestionService: IngestionService,
     private readonly langchain: LangchainService,
+    @Inject(forwardRef(() => HitlService))
+    private readonly hitlService: HitlService,
   ) {}
 
   onModuleInit(): void {
@@ -25,7 +28,7 @@ export class IngestionWorkerService implements OnModuleInit {
     const doc = await this.docService.claimNextPending();
     if (!doc) return;
 
-    this.logger.log(`Ingesting document ${doc.id}: ${doc.docName}`);
+    this.logger.log(`Processing document ${doc.id}: ${doc.docName}`);
 
     try {
       const file = await this.fileService.getById(doc.fileId);
@@ -33,10 +36,27 @@ export class IngestionWorkerService implements OnModuleInit {
 
       const filePath = this.fileService.getStoragePath(file.id);
 
-      const result = await this.ingestionService.ingestStoredDocument(
+      // ── Step 1: Extract only ──────────────────────────────────────────────
+      await this.docService.updateIngestionProgress(doc.id, 5, 'Extracting text');
+      const rawPages = await this.ingestionService.extractOnly(filePath, doc.docName);
+
+      // ── Step 2: HITL gate — any handwritten content? ──────────────────────
+      const hasHandwriting = rawPages.some((p) => p.hasHandwriting);
+
+      if (hasHandwriting) {
+        this.logger.log(
+          `Document ${doc.id} contains handwriting — routing to HITL review`,
+        );
+        await this.hitlService.createReviewsForDocument(doc.id, rawPages);
+        await this.docService.markPendingReview(doc.id);
+        return; // Stop here; the HITL controller resumes ingestion after review
+      }
+
+      // ── Step 3: No handwriting — run the rest of the pipeline ────────────
+      const result = await this.ingestionService.ingestFromPages(
         doc.id,
-        filePath,
         doc.docName,
+        rawPages,
         (progress, message) =>
           this.docService.updateIngestionProgress(doc.id, progress, message),
       );
@@ -44,7 +64,6 @@ export class IngestionWorkerService implements OnModuleInit {
       await this.docService.markIngested(doc.id, result.chunkCount);
       this.logger.log(`Document ${doc.id} ingested: ${result.chunkCount} chunks`);
 
-      // Auto-analysis — best-effort, never blocks ingestion success
       if (result.extractedPreview) {
         this.autoAnalyzeAsync(doc.id, result.extractedPreview);
       }
@@ -57,16 +76,6 @@ export class IngestionWorkerService implements OnModuleInit {
   /**
    * Fires a single non-blocking LLM call that returns tags, a description,
    * and the document type — all in one shot.
-   *
-   * Expected JSON shape:
-   * {
-   *   "tags": ["finance", "audit", "2024"],
-   *   "description": "One-sentence summary of the document.",
-   *   "documentType": "report"
-   * }
-   *
-   * suggestedTags are stored for user review.
-   * description and documentType are written directly if the user hasn't set them yet.
    */
   private autoAnalyzeAsync(docId: string, textPreview: string): void {
     const llm = this.langchain.getDefaultModel();

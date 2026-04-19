@@ -116,6 +116,15 @@ export class DocumentService {
     });
   }
 
+  async markPendingReview(docId: string): Promise<void> {
+    await this.docRepo.update(docId, {
+      ingestionStatus: 'pending_review',
+      ingestionProgress: 15,
+      ingestionMessage: 'Awaiting human review of handwritten fields',
+      ingestionError: null,
+    });
+  }
+
   // ── Standard CRUD ─────────────────────────────────────────────────────────
 
   async listFolder(

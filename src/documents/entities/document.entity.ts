@@ -36,7 +36,7 @@ export class DocumentEntity {
 
   @Column({
     type: 'enum',
-    enum: ['pending', 'processing', 'ingested', 'failed'],
+    enum: ['pending', 'processing', 'ingested', 'failed', 'pending_review'],
     default: 'pending',
   })
   ingestionStatus: string;

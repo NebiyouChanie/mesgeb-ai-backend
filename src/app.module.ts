@@ -17,6 +17,8 @@ import { ChatMessageEntity } from './chat/entities/chat-message.entity';
 import { ChatRatingEntity } from './chat/entities/chat-rating.entity';
 import { FileEntity } from './files/entities/file.entity';
 import { FileModule } from './files/file.module';
+import { HitlReviewEntity } from './hitl/entities/hitl-review.entity';
+import { HitlModule } from './hitl/hitl.module';
 
 @Module({
   imports: [
@@ -32,6 +34,7 @@ import { FileModule } from './files/file.module';
         DocumentEntity,
         DocumentFolderEntity,
         FileEntity,
+        HitlReviewEntity,
         ChatSessionEntity,
         ChatMessageEntity,
         ChatRatingEntity,
@@ -47,6 +50,7 @@ import { FileModule } from './files/file.module';
     AgentModule,
     DocumentsModule,
     ChatModule,
+    HitlModule,
   ],
 })
 export class AppModule implements NestModule {
