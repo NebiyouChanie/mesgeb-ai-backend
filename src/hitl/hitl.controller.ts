@@ -4,11 +4,13 @@ import {
   Get,
   Param,
   Post,
+  Query,
   NotFoundException,
   Logger,
 } from '@nestjs/common';
 import { HitlService } from './hitl.service';
 import { IngestionService } from '../ingestion/ingestion.service';
+import { IngestionWorkerService } from '../ingestion/ingestion-worker.service';
 import { DocumentService } from '../documents/document.service';
 import { ConfirmReviewDto } from './dto/confirm-review.dto';
 import { GetAuth } from '../auth/get-auth.decorator';
@@ -17,9 +19,10 @@ import type { AuthInfo } from '../auth/auth.types';
 /**
  * REST surface for the Human-in-the-Loop (HITL) review workflow.
  *
- * GET  /hitl/queue              — list documents awaiting human review
- * GET  /hitl/:documentId        — get transcription + metadata for one document
- * POST /hitl/:documentId/confirm — submit corrections and trigger ingestion
+ * GET  /hitl/queue                     — documents awaiting human review
+ * GET  /hitl/training-data             — labeled correction pairs for fine-tuning
+ * GET  /hitl/:documentId               — transcription + fileId for one document
+ * POST /hitl/:documentId/confirm       — submit corrections and trigger ingestion
  */
 @Controller('hitl')
 export class HitlController {
@@ -28,6 +31,7 @@ export class HitlController {
   constructor(
     private readonly hitlService: HitlService,
     private readonly ingestionService: IngestionService,
+    private readonly ingestionWorker: IngestionWorkerService,
     private readonly documentService: DocumentService,
   ) {}
 
@@ -38,21 +42,39 @@ export class HitlController {
   }
 
   /**
+   * Exports all confirmed review pairs as labeled training examples.
+   * Optional ?documentId=<id> to filter to a single document.
+   */
+  @Get('training-data')
+  async getTrainingData(@Query('documentId') documentId?: string) {
+    return this.hitlService.getTrainingData(documentId);
+  }
+
+  /**
    * Returns the raw VLM transcription (with [HAND_WRITTEN: …] markers) for every
-   * page of the document, so the reviewer can display them side by side with the
-   * original image (served via GET /files/:fileId).
+   * page of the document, plus the fileId so the review UI can fetch the original
+   * image via GET /files/:fileId for side-by-side display.
    */
   @Get(':documentId')
-  async getDocumentReview(@Param('documentId') documentId: string) {
-    return this.hitlService.getReviewForDocument(documentId);
+  async getDocumentReview(
+    @Param('documentId') documentId: string,
+    @GetAuth() auth: AuthInfo,
+  ) {
+    const doc = await this.documentService
+      .getById(documentId, auth.userId)
+      .catch(() => {
+        throw new NotFoundException(`Document ${documentId} not found`);
+      });
+
+    return this.hitlService.getReviewForDocument(documentId, doc.fileId);
   }
 
   /**
    * Accepts the reviewer's corrections and resumes the ingestion pipeline.
    *
-   * The body must contain one entry per page (corrections for pages not included
-   * default to the AI transcription with HAND_WRITTEN markers stripped).
-   * On success the document status transitions: pending_review → ingested.
+   * Pages omitted from the payload default to the AI transcription with
+   * [HAND_WRITTEN:] markers stripped.
+   * On success: pending_review → ingested.
    */
   @Post(':documentId/confirm')
   async confirm(
@@ -60,7 +82,6 @@ export class HitlController {
     @Body() dto: ConfirmReviewDto,
     @GetAuth() auth: AuthInfo,
   ) {
-    // Verify the document exists and belongs to the authenticated user
     const doc = await this.documentService
       .getById(documentId, auth.userId)
       .catch(() => {
@@ -77,20 +98,13 @@ export class HitlController {
       `HITL confirm received for document ${documentId} by user ${auth.userId}`,
     );
 
-    // 1. Apply corrections → get confirmed pages
+    // 1. Apply corrections → confirmed pages
     const confirmedPages = await this.hitlService.applyCorrectionsAndConfirm(
       documentId,
       dto.pages ?? [],
     );
 
-    // 2. Save training data (fire-and-forget)
-    this.hitlService
-      .saveTrainingCorrections(documentId, dto.pages ?? [])
-      .catch((err: Error) =>
-        this.logger.warn(`Training save failed for ${documentId}: ${err.message}`),
-      );
-
-    // 3. Resume ingestion from the confirmed pages
+    // 2. Resume ingestion from confirmed pages
     await this.documentService.updateIngestionProgress(
       documentId,
       20,
@@ -110,6 +124,11 @@ export class HitlController {
     this.logger.log(
       `Document ${documentId} ingested after HITL review: ${result.chunkCount} chunks`,
     );
+
+    // 3. Auto-analysis — fire-and-forget, same as the non-HITL path
+    if (result.extractedPreview) {
+      this.ingestionWorker.autoAnalyzeAsync(documentId, result.extractedPreview);
+    }
 
     return {
       documentId,

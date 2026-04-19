@@ -13,12 +13,24 @@ export interface HitlQueueItem {
 
 export interface HitlDocumentReview {
   documentId: string;
+  /** fileId of the source document — used by the UI to fetch the original image. */
+  fileId: string;
   pages: {
     pageNumber: number;
     rawTranscription: string;
     confirmedTranscription: string | null;
     status: 'pending' | 'confirmed';
   }[];
+}
+
+export interface TrainingExample {
+  documentId: string;
+  pageNumber: number;
+  /** Raw VLM output — contains [HAND_WRITTEN: …] markers. */
+  rawTranscription: string;
+  /** Reviewer-verified clean transcription. */
+  confirmedTranscription: string;
+  confirmedAt: Date;
 }
 
 @Injectable()
@@ -74,9 +86,13 @@ export class HitlService {
   }
 
   /**
-   * Returns all review pages for a document (for the side-by-side review UI).
+   * Returns all review pages for a document plus the fileId of the source file
+   * so the review UI can fetch the original image for side-by-side display.
    */
-  async getReviewForDocument(documentId: string): Promise<HitlDocumentReview> {
+  async getReviewForDocument(
+    documentId: string,
+    fileId: string,
+  ): Promise<HitlDocumentReview> {
     const reviews = await this.reviewRepo.find({
       where: { documentId },
       order: { pageNumber: 'ASC' },
@@ -90,6 +106,7 @@ export class HitlService {
 
     return {
       documentId,
+      fileId,
       pages: reviews.map((r) => ({
         pageNumber: r.pageNumber,
         rawTranscription: r.rawTranscription,
@@ -120,14 +137,12 @@ export class HitlService {
       );
     }
 
-    // Build a map of corrections by page number for O(1) lookup
     const correctionMap = new Map(
       corrections.map((c) => [c.pageNumber, c.confirmedText]),
     );
 
     for (const review of reviews) {
       const corrected = correctionMap.get(review.pageNumber);
-      // Use reviewer text if provided; fall back to AI transcription (minus markers)
       review.confirmedTranscription =
         corrected ?? this.stripHandwrittenMarkers(review.rawTranscription);
       review.status = 'confirmed';
@@ -145,28 +160,37 @@ export class HitlService {
   }
 
   /**
-   * Saves a single field correction as a labeled training example.
-   * Each entry is: the [HAND_WRITTEN: ai_value] marker + the verified correct text.
-   * The training data lives in the review record itself (rawTranscription paired with
-   * confirmedTranscription) and can be exported separately for fine-tuning.
+   * Exports all confirmed review pairs as labeled training examples.
+   * Each record pairs the raw VLM output (with [HAND_WRITTEN:] markers) against
+   * the human-verified clean transcription — ready for fine-tuning.
+   *
+   * Pass a documentId to export one document; omit it for the full dataset.
    */
-  async saveTrainingCorrections(
-    documentId: string,
-    corrections: PageCorrectionDto[],
-  ): Promise<void> {
-    // Training data is implicitly captured in confirmedTranscription vs rawTranscription.
-    // This hook exists for future export / fine-tuning integrations.
-    this.logger.debug(
-      `Training corrections saved for ${documentId}: ${corrections.length} pages`,
-    );
+  async getTrainingData(documentId?: string): Promise<TrainingExample[]> {
+    const qb = this.reviewRepo
+      .createQueryBuilder('r')
+      .where('r.status = :status', { status: 'confirmed' })
+      .andWhere('r.confirmedTranscription IS NOT NULL')
+      .orderBy('r.documentId')
+      .addOrderBy('r.pageNumber');
+
+    if (documentId) {
+      qb.andWhere('r.documentId = :documentId', { documentId });
+    }
+
+    const records = await qb.getMany();
+
+    return records.map((r) => ({
+      documentId: r.documentId,
+      pageNumber: r.pageNumber,
+      rawTranscription: r.rawTranscription,
+      confirmedTranscription: r.confirmedTranscription!,
+      confirmedAt: r.updatedAt,
+    }));
   }
 
   // ─── Private helpers ──────────────────────────────────────────────────────
 
-  /**
-   * Strips [HAND_WRITTEN: …] markers, leaving only the AI-read value.
-   * Used as a fallback when the reviewer accepts the AI transcription as-is.
-   */
   private stripHandwrittenMarkers(text: string): string {
     return text.replace(/\[HAND_WRITTEN:\s*(.*?)\]/gi, '$1').trim();
   }

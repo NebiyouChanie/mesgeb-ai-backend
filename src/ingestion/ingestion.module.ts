@@ -39,6 +39,6 @@ import { HitlModule } from '../hitl/hitl.module';
     VlmExtractor,
     ImagePreprocessorService,
   ],
-  exports: [IngestionService],
+  exports: [IngestionService, IngestionWorkerService],
 })
 export class IngestionModule {}

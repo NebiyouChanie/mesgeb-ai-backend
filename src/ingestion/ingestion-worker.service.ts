@@ -76,8 +76,9 @@ export class IngestionWorkerService implements OnModuleInit {
   /**
    * Fires a single non-blocking LLM call that returns tags, a description,
    * and the document type — all in one shot.
+   * Public so HitlController can also trigger this after HITL confirm.
    */
-  private autoAnalyzeAsync(docId: string, textPreview: string): void {
+  autoAnalyzeAsync(docId: string, textPreview: string): void {
     const llm = this.langchain.getDefaultModel();
     llm
       .invoke([
