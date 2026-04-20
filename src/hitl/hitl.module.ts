@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { Module, forwardRef } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { HitlReviewEntity } from './entities/hitl-review.entity';
 import { HitlService } from './hitl.service';
@@ -9,8 +9,8 @@ import { DocumentsModule } from '../documents/documents.module';
 @Module({
   imports: [
     TypeOrmModule.forFeature([HitlReviewEntity]),
-    IngestionModule,
-    DocumentsModule,
+    forwardRef(() => IngestionModule),
+    forwardRef(() => DocumentsModule),
   ],
   providers: [HitlService],
   controllers: [HitlController],

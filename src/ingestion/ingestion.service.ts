@@ -122,6 +122,8 @@ export class IngestionService {
 
     report(80, `Storing ${parentChunks.length} parent + ${childChunks.length} child chunks`);
     const ingestedAt = new Date().toISOString();
+    // Replace any prior vectors for this doc (e.g. partial writes) so retrieval matches latest text.
+    await this.weaviate.deleteByDocId(docId);
     await this.weaviate.addParentAndChildChunks(
       docId,
       originalFilename,

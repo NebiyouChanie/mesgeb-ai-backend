@@ -50,6 +50,15 @@ export const MODEL_REGISTRY: Record<ModelIdentifier, ModelRegistryEntry> = {
     capabilities: { vision: true, fast: false },
   },
 
+  [ModelIdentifier.GEMINI_3_1_FLASH_IMAGE_PREVIEW]: {
+    identifier: ModelIdentifier.GEMINI_3_1_FLASH_IMAGE_PREVIEW,
+    label: 'Gemini 3.1 Flash Image (preview)',
+    providers: [
+      { provider: 'google', deploymentName: 'gemini-3.1-flash-image-preview' },
+    ],
+    capabilities: { vision: true, fast: true },
+  },
+
   // ─── OpenAI ──────────────────────────────────────────────────────────────
   [ModelIdentifier.GPT_4O_MINI]: {
     identifier: ModelIdentifier.GPT_4O_MINI,

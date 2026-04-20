@@ -9,7 +9,13 @@ import * as path from 'path';
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
 
-  app.useGlobalPipes(new ValidationPipe({ whitelist: true }));
+  app.useGlobalPipes(
+    new ValidationPipe({
+      whitelist: true,
+      // Needed so nested DTOs (e.g. ConfirmReviewDto.pages) are class instances and validate.
+      transform: true,
+    }),
+  );
 
   // Validate config on startup — fail fast before accepting any requests
   const config = app.get(AppConfigService);

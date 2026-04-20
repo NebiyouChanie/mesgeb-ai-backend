@@ -10,6 +10,7 @@ export enum ModelIdentifier {
   GEMINI_2_0_FLASH = 'gemini-2.0-flash',
   GEMINI_2_5_FLASH = 'gemini-2.5-flash',
   GEMINI_2_5_PRO   = 'gemini-2.5-pro',
+  GEMINI_3_1_FLASH_IMAGE_PREVIEW = 'gemini-3.1-flash-image-preview',
 
   // OpenAI (paid)
   GPT_4O_MINI = 'gpt-4o-mini',
