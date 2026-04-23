@@ -122,7 +122,7 @@ export class AppConfigService {
   }
 
   get cohereRerankModel(): string {
-    return process.env.COHERE_RERANK_MODEL ?? 'rerank-english-v3.0';
+    return process.env.COHERE_RERANK_MODEL ?? 'rerank-multilingual-v3.0';
   }
 
   // ─── Langfuse ──────────────────────────────────────────────────────────────

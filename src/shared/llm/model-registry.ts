@@ -50,6 +50,15 @@ export const MODEL_REGISTRY: Record<ModelIdentifier, ModelRegistryEntry> = {
     capabilities: { vision: true, fast: false },
   },
 
+  [ModelIdentifier.GEMINI_3_FLASH_PREVIEW]: {
+    identifier: ModelIdentifier.GEMINI_3_FLASH_PREVIEW,
+    label: 'Gemini 3 Flash (preview)',
+    providers: [
+      { provider: 'google', deploymentName: 'gemini-3-flash-preview' },
+    ],
+    capabilities: { vision: true, fast: true },
+  },
+
   [ModelIdentifier.GEMINI_3_1_FLASH_IMAGE_PREVIEW]: {
     identifier: ModelIdentifier.GEMINI_3_1_FLASH_IMAGE_PREVIEW,
     label: 'Gemini 3.1 Flash Image (preview)',

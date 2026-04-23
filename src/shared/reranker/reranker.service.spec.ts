@@ -22,7 +22,7 @@ const makeChunk = (content: string, score = 0.9): RetrievedChunk => ({
 const makeConfig = (overrides: Partial<AppConfigService> = {}): Partial<AppConfigService> => ({
   cohereEnabled:     true,
   cohereApiKey:      'test-api-key',
-  cohereRerankModel: 'rerank-english-v3.0',
+  cohereRerankModel: 'rerank-multilingual-v3.0',
   ...overrides,
 });
 
@@ -104,7 +104,7 @@ describe('RerankerService', () => {
 
     expect(MockedCohereClient).toHaveBeenCalledWith({ token: 'test-api-key' });
     expect(mockRerank).toHaveBeenCalledWith({
-      model:     'rerank-english-v3.0',
+      model:     'rerank-multilingual-v3.0',
       query:     'How to handle oil spillage?',
       documents: ['oil spillage', 'hydraulic systems'],
       topN:      2,
