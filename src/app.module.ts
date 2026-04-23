@@ -19,6 +19,7 @@ import { FileEntity } from './files/entities/file.entity';
 import { FileModule } from './files/file.module';
 import { HitlReviewEntity } from './hitl/entities/hitl-review.entity';
 import { HitlModule } from './hitl/hitl.module';
+import { QueryModule } from './query/query.module';
 
 @Module({
   imports: [
@@ -51,6 +52,7 @@ import { HitlModule } from './hitl/hitl.module';
     DocumentsModule,
     ChatModule,
     HitlModule,
+    QueryModule,
   ],
 })
 export class AppModule implements NestModule {

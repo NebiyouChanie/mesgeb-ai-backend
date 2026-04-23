@@ -7,12 +7,14 @@ import { DocumentService } from './document.service';
 import { FileModule } from '../files/file.module';
 import { IngestionModule } from '../ingestion/ingestion.module';
 import { VectorstoreModule } from '../vectorstore/vectorstore.module';
+import { SharedModule } from '../shared/shared.module';
 import { FoldersController } from './folders.controller';
 
 @Module({
   imports: [
     TypeOrmModule.forFeature([DocumentEntity, DocumentFolderEntity]),
     VectorstoreModule,
+    SharedModule,
     FileModule,
     forwardRef(() => IngestionModule),
   ],

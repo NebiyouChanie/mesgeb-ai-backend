@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { v4 as uuidv4 } from 'uuid';
 import { DataSource, IsNull, Repository } from 'typeorm';
@@ -7,6 +7,7 @@ import { DocumentEntity } from './entities/document.entity';
 import { DocumentFolderEntity } from './entities/document-folder.entity';
 import { FileService } from '../files/file.service';
 import { WeaviateService } from '../vectorstore/weaviate.service';
+import { EmbeddingService } from '../shared/llm/embedding.service';
 
 export interface UpdateDocumentPatch {
   docName?: string;
@@ -21,6 +22,8 @@ export interface UpdateDocumentPatch {
 
 @Injectable()
 export class DocumentService {
+  private readonly logger = new Logger(DocumentService.name);
+
   constructor(
     @InjectRepository(DocumentEntity)
     private readonly docRepo: Repository<DocumentEntity>,
@@ -28,6 +31,7 @@ export class DocumentService {
     private readonly folderRepo: Repository<DocumentFolderEntity>,
     private readonly fileService: FileService,
     private readonly weaviate: WeaviateService,
+    private readonly embedding: EmbeddingService,
     private readonly dataSource: DataSource,
   ) {}
 
@@ -105,6 +109,7 @@ export class DocumentService {
       ingestionError: null,
       chunkCount,
     });
+    await this.syncDocumentWeaviateMetadata(docId);
   }
 
   async markIngestionFailed(docId: string, error: string): Promise<void> {
@@ -253,7 +258,11 @@ export class DocumentService {
     if (typeof patch.detectedLanguage === 'string') {
       doc.detectedLanguage = patch.detectedLanguage || null;
     }
-    return this.docRepo.save(doc);
+    const saved = await this.docRepo.save(doc);
+    if (saved.ingestionStatus === 'ingested') {
+      await this.syncDocumentWeaviateMetadata(docId);
+    }
+    return saved;
   }
 
   /**
@@ -277,6 +286,41 @@ export class DocumentService {
     if (!doc.documentType && result.documentType) patch.documentType = result.documentType;
     if (!doc.detectedLanguage && result.detectedLanguage) patch.detectedLanguage = result.detectedLanguage;
     await this.docRepo.update(docId, patch);
+    if (doc.ingestionStatus === 'ingested') {
+      await this.syncDocumentWeaviateMetadata(docId);
+    }
+  }
+
+  /**
+   * Refreshes the `Doc_documents` Weaviate row from MySQL (after ingest or metadata changes).
+   */
+  private async syncDocumentWeaviateMetadata(docId: string): Promise<void> {
+    const doc = await this.docRepo.findOne({ where: { id: docId } });
+    if (!doc || doc.ingestionStatus !== 'ingested') return;
+
+    const textToEmbed = [doc.docName, doc.description ?? '', (doc.tags ?? []).join(' '), doc.documentType ?? '']
+      .join(' ')
+      .trim();
+
+    try {
+      const vector = await this.embedding.embedText(textToEmbed || doc.docName);
+      await this.weaviate.upsertDocumentMetadata(
+        doc.id,
+        doc.docName,
+        doc.description,
+        doc.tags ?? [],
+        doc.documentType,
+        doc.detectedLanguage,
+        doc.userId,
+        doc.isPublic,
+        doc.allowedRoles ?? [],
+        vector,
+      );
+    } catch (err) {
+      this.logger.warn(
+        `Weaviate document metadata sync failed for ${docId}: ${(err as Error).message}`,
+      );
+    }
   }
 
   async deleteDocument(docId: string, userId: string): Promise<void> {

@@ -29,6 +29,8 @@ export interface SearchResult {
 // Weaviate auto-capitalises the first letter of every class name.
 const PARENT_COLLECTION = 'Doc_parent_chunks';
 const CHILD_COLLECTION  = 'Doc_child_chunks';
+/** One Weaviate object per document — metadata + embedding (document-level search). */
+export const DOCUMENTS_COLLECTION = 'Doc_documents';
 
 @Injectable()
 export class WeaviateService implements OnModuleInit {
@@ -68,6 +70,23 @@ export class WeaviateService implements OnModuleInit {
       { name: 'chunkIndex',       dataType: ['int']  },
       { name: 'parentChunkIndex', dataType: ['int']  },
     ], true);   // vectorised — this is what gets searched
+
+    await this.ensureCollection(
+      DOCUMENTS_COLLECTION,
+      [
+        { name: 'docId',            dataType: ['text'] },
+        { name: 'docName',          dataType: ['text'] },
+        { name: 'description',      dataType: ['text'] },
+        { name: 'tags',             dataType: ['text[]'] },
+        { name: 'documentType',     dataType: ['text'] },
+        { name: 'detectedLanguage', dataType: ['text'] },
+        { name: 'userId',           dataType: ['text'] },
+        { name: 'isPublic',         dataType: ['boolean'] },
+        { name: 'allowedRoles',     dataType: ['text[]'] },
+        { name: 'ingestedAt',       dataType: ['date'] },
+      ],
+      true,
+    );
   }
 
   private async ensureCollection(
@@ -104,11 +123,138 @@ export class WeaviateService implements OnModuleInit {
 
   // ─── Write ───────────────────────────────────────────────────────────────────
 
+  /** Whole-document record for `GET /search` (BM25 / hybrid on metadata + stored vector). */
+  async upsertDocumentMetadata(
+    docId: string,
+    docName: string,
+    description: string | null,
+    tags: string[],
+    documentType: string | null,
+    detectedLanguage: string | null,
+    userId: string,
+    isPublic: boolean,
+    allowedRoles: string[],
+    vector: number[],
+  ): Promise<void> {
+    await this.deleteDocumentMetadata(docId);
+
+    await this.client.data
+      .creator()
+      .withClassName(DOCUMENTS_COLLECTION)
+      .withId(uuidv4())
+      .withVector(vector)
+      .withProperties({
+        docId,
+        docName,
+        description:      description      ?? '',
+        tags:             tags             ?? [],
+        documentType:     documentType     ?? '',
+        detectedLanguage: detectedLanguage ?? '',
+        userId,
+        isPublic,
+        allowedRoles:     allowedRoles     ?? [],
+        ingestedAt:       new Date().toISOString(),
+      })
+      .do();
+
+    this.logger.debug(`Upserted ${DOCUMENTS_COLLECTION} entry for docId: ${docId}`);
+  }
+
+  /** Remove the document-level search record (e.g. before re-upsert or full delete). */
+  async deleteDocumentMetadata(docId: string): Promise<void> {
+    try {
+      await this.client.batch
+        .objectsBatchDeleter()
+        .withClassName(DOCUMENTS_COLLECTION)
+        .withWhere({
+          path: ['docId'],
+          operator: 'Equal' as const,
+          valueText: docId,
+        })
+        .do();
+    } catch (err) {
+      this.logger.warn(
+        `deleteDocumentMetadata: ${(err as Error).message} (docId=${docId})`,
+      );
+    }
+  }
+
+  // ─── Document search (GraphQL) ─────────────────────────────────────────────
+
+  private docSearchFields =
+    'docId docName description tags documentType detectedLanguage ingestedAt _additional { score }';
+
   /**
-   * Stores parent chunks (no vector) and child chunks (with vector) for a document.
-   * Parent UUIDs are generated here and threaded into the child records so the
-   * child→parent link can be resolved at search time.
+   * BM25 on document metadata. `weaviate-ts-client` v2 types may not list `withBm25` — it is valid GraphQL.
    */
+  async searchDocumentMetadataByBm25(
+    q: string,
+    where: object | undefined,
+    limit: number,
+  ): Promise<Record<string, unknown>[]> {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    let query: any = (this.client.graphql.get() as any)
+      .withClassName(DOCUMENTS_COLLECTION)
+      .withBm25({
+        query: q,
+        properties: ['docName', 'description', 'tags', 'documentType'],
+      })
+      .withLimit(limit)
+      .withFields(this.docSearchFields);
+    if (where) query = query.withWhere(where);
+    const result = await query.do();
+    const hits: any[] = result?.data?.Get?.[DOCUMENTS_COLLECTION] ?? [];
+    return hits;
+  }
+
+  async searchDocumentMetadataByHybrid(
+    q: string,
+    vector: number[] | undefined,
+    where: object | undefined,
+    alpha: number,
+    limit: number,
+  ): Promise<Record<string, unknown>[]> {
+    const hybridArg: { query: string; alpha: number; properties: string[]; vector?: number[] } = {
+      query: q,
+      alpha,
+      properties: ['docName^2', 'description', 'tags^1.5', 'documentType'],
+    };
+    if (vector?.length) hybridArg.vector = vector;
+
+    let query = this.client.graphql
+      .get()
+      .withClassName(DOCUMENTS_COLLECTION)
+      .withHybrid(hybridArg)
+      .withLimit(limit)
+      .withFields(this.docSearchFields);
+    if (where) {
+      query = query.withWhere(where);
+    }
+    const result = await query.do();
+    const hits: any[] = result?.data?.Get?.[DOCUMENTS_COLLECTION] ?? [];
+    return hits;
+  }
+
+  /**
+   * Browse: all objects matching the access/metadata filter (no keyword score).
+   */
+  async fetchAllDocumentMetadata(
+    where: object | undefined,
+    limit: number,
+  ): Promise<Record<string, unknown>[]> {
+    let query = this.client.graphql
+      .get()
+      .withClassName(DOCUMENTS_COLLECTION)
+      .withLimit(limit)
+      .withFields(this.docSearchFields);
+    if (where) {
+      query = query.withWhere(where);
+    }
+    const result = await query.do();
+    const hits: any[] = result?.data?.Get?.[DOCUMENTS_COLLECTION] ?? [];
+    return hits;
+  }
+
   async addParentAndChildChunks(
     docId: string,
     filename: string,
@@ -182,7 +328,7 @@ export class WeaviateService implements OnModuleInit {
     );
   }
 
-  // ─── Search ──────────────────────────────────────────────────────────────────
+  // ─── Search (chunk) ─────────────────────────────────────────────────────────
 
   /**
    * Child→Parent retrieval:
@@ -308,7 +454,7 @@ export class WeaviateService implements OnModuleInit {
       valueText: docId,
     };
 
-    for (const collection of [CHILD_COLLECTION, PARENT_COLLECTION]) {
+    for (const collection of [CHILD_COLLECTION, PARENT_COLLECTION, DOCUMENTS_COLLECTION]) {
       try {
         await this.client.batch
           .objectsBatchDeleter()
