@@ -1,22 +1,15 @@
-import { Injectable, Logger, OnModuleInit, NotFoundException } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { MessageEvent } from '@nestjs/common';
 import { Subject, Observable } from 'rxjs';
-import { LangchainService } from '../shared/llm/langchain.service';
-import { EmbeddingService } from '../shared/llm/embedding.service';
-import { WeaviateService } from '../vectorstore/weaviate.service';
+import { AIMessage, HumanMessage, BaseMessage } from '@langchain/core/messages';
+
 import { AppConfigService } from '../config/config.service';
 import { DocumentService } from '../documents/document.service';
 import { ChatHistoryService } from '../chat/chat-history.service';
 import { LangfuseService, LangfuseTrace } from '../shared/langfuse/langfuse.service';
 import type { AuthInfo } from '../auth/auth.types';
-import { buildAgentGraph } from './graph/graph';
-import { AgentState, AnswerSource } from './graph/state';
-import { createEmbedNode } from './graph/nodes/embed.node';
-import { createRetrieveNode } from './graph/nodes/retrieve.node';
-import { createRerankNode } from './graph/nodes/rerank.node';
-import { createGradeNode } from './graph/nodes/grade.node';
-import { createGenerateNodeStreaming } from './graph/nodes/generate.node';
-import { RerankerService } from '../shared/reranker/reranker.service';
+import { AgentGraphBuilder } from './graph/graph';
+import { AgentState, AnswerSource, AgentConfigurable } from './graph/state';
 
 export interface ChatResult {
   answer: string;
@@ -25,32 +18,17 @@ export interface ChatResult {
 }
 
 @Injectable()
-export class AgentService implements OnModuleInit {
+export class AgentService {
   private readonly logger = new Logger(AgentService.name);
-  private graph: ReturnType<typeof buildAgentGraph>;
   private readonly streams = new Map<string, Subject<MessageEvent>>();
 
   constructor(
-    private readonly langchainService: LangchainService,
-    private readonly embeddingService: EmbeddingService,
-    private readonly weaviateService: WeaviateService,
+    private readonly graphBuilder: AgentGraphBuilder,
     private readonly config: AppConfigService,
     private readonly documentService: DocumentService,
     private readonly historyService: ChatHistoryService,
-    private readonly rerankerService: RerankerService,
     private readonly langfuseService: LangfuseService,
   ) {}
-
-  onModuleInit(): void {
-    this.graph = buildAgentGraph(
-      this.langchainService,
-      this.embeddingService,
-      this.weaviateService,
-      this.config,
-      this.rerankerService,
-    );
-    this.logger.log('RAG agent graph compiled and ready');
-  }
 
   async chat(question: string, auth: AuthInfo, sessionId?: string, docId?: string): Promise<ChatResult> {
     this.logger.log(`Processing question: "${question}" for user: ${auth.userId}`);
@@ -60,37 +38,32 @@ export class AgentService implements OnModuleInit {
     const isNewSession = history.length === 0;
     const allowedFileIds = await this.documentService.getAccessibleFileIds(auth.role);
 
-    const initialState: AgentState = {
-      question,
-      questionVector: [],
-      history: history.map((m) => ({ role: m.role, content: m.content })),
-      retrievedChunks: [],
-      chunksAreRelevant: false,
-      answer: '',
-      sources: [],
-      retryCount: 0,
+    const historyMessages = this.toBaseMessages(history);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const configurable: AgentConfigurable & Record<string, any> = {
+      thread_id: resolvedSessionId,
       allowedFileIds,
       docId,
     };
 
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const finalState = (await this.graph.invoke(initialState as any)) as unknown as AgentState;
+    const finalState: AgentState = await this.graphBuilder.getGraph().invoke(
+      { messages: [...historyMessages, new HumanMessage(question)] },
+      { configurable },
+    );
 
-    // Persist this exchange
+    const answer = this.extractAnswer(finalState.messages);
+
     await this.historyService.saveMessage(resolvedSessionId, 'human', question);
     if (isNewSession) {
       await this.historyService.setSessionTitle(resolvedSessionId, question.slice(0, 60));
     }
-    await this.historyService.saveMessage(resolvedSessionId, 'ai', finalState.answer, finalState.sources);
+    await this.historyService.saveMessage(resolvedSessionId, 'ai', answer, finalState.sources);
 
-    this.logger.log(
-      `Answer generated. Sources: ${finalState.sources.length}. ` +
-      `Relevant: ${finalState.chunksAreRelevant}`,
-    );
+    this.logger.log(`Answer generated. Sources: ${finalState.sources.length}`);
 
     return {
-      answer:   finalState.answer,
-      sources:  finalState.sources,
+      answer,
+      sources: finalState.sources,
       sessionId: resolvedSessionId,
     };
   }
@@ -98,19 +71,18 @@ export class AgentService implements OnModuleInit {
   async startChat(question: string, auth: AuthInfo, sessionId?: string, docId?: string): Promise<string> {
     const resolvedSessionId = await this.historyService.getOrCreateSession(sessionId, auth);
 
+    // Load history before creating the subject so runGeneration receives a clean snapshot
+    // (the current question has NOT been saved yet, so it won't appear in history)
+    const history = await this.historyService.getRecentMessages(resolvedSessionId);
+    const isNewSession = history.length === 0;
+
     const subject = new Subject<MessageEvent>();
     this.streams.set(resolvedSessionId, subject);
 
-    const existingHistory = await this.historyService.getRecentMessages(resolvedSessionId, 1);
-    const isNewSession = existingHistory.length === 0;
-
-    await this.historyService.saveMessage(resolvedSessionId, 'human', question);
-
-    // Create a Langfuse trace for this chat turn
     const trace = this.langfuseService.createTrace(resolvedSessionId, question, auth.userId);
 
-    // Fire and forget — runs in background while SSE stream is open
-    this.runGeneration(question, auth, resolvedSessionId, docId, subject, isNewSession, trace);
+    // Fire and forget — SSE stream is open while this runs in background
+    this.runGeneration(question, auth, resolvedSessionId, history, docId, subject, isNewSession, trace);
 
     return resolvedSessionId;
   }
@@ -121,32 +93,49 @@ export class AgentService implements OnModuleInit {
     return subject.asObservable();
   }
 
+  // ─── Private helpers ────────────────────────────────────────────────────────
+
   private async runGeneration(
     question: string,
     auth: AuthInfo,
     sessionId: string,
+    chatHistory: { role: string; content: string }[],
     docId: string | undefined,
     subject: Subject<MessageEvent>,
-    isNewSession = false,
+    isNewSession: boolean,
     trace?: LangfuseTrace,
   ): Promise<void> {
     try {
       subject.next({ data: JSON.stringify({ type: 'start' }) });
 
-      const state = await this.runPipelineToGenerate(question, auth, sessionId, docId, trace);
+      const allowedFileIds = await this.documentService.getAccessibleFileIds(auth.role);
+      const historyMessages = this.toBaseMessages(chatHistory);
 
       let fullAnswer = '';
-      const generator = createGenerateNodeStreaming(this.langchainService, this.langfuseService, trace);
-
-      for await (const token of generator(state)) {
+      const writer = (token: string) => {
         fullAnswer += token;
         subject.next({ data: JSON.stringify({ type: 'delta', content: token }) });
-      }
+      };
 
-      subject.next({ data: JSON.stringify({ type: 'sources', data: state.retrievedChunks }) });
+      // AgentConfigurable + writer — generalist node reads writer from configurable
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const configurable: AgentConfigurable & Record<string, any> = {
+        thread_id: sessionId,
+        allowedFileIds,
+        docId,
+        writer,
+      };
+
+      const finalState: AgentState = await this.graphBuilder.getGraph().invoke(
+        { messages: [...historyMessages, new HumanMessage(question)] },
+        { configurable },
+      );
+
+      subject.next({ data: JSON.stringify({ type: 'sources', data: finalState.sources }) });
       subject.next({ data: JSON.stringify({ type: 'end' }) });
 
-      await this.historyService.saveMessage(sessionId, 'ai', fullAnswer, state.retrievedChunks, trace?.id);
+      await this.historyService.saveMessage(sessionId, 'human', question);
+      await this.historyService.saveMessage(sessionId, 'ai', fullAnswer, finalState.sources, trace?.id);
       if (isNewSession) {
         await this.historyService.setSessionTitle(sessionId, question.slice(0, 60));
       }
@@ -159,39 +148,24 @@ export class AgentService implements OnModuleInit {
     }
   }
 
-  private async runPipelineToGenerate(
-    question: string,
-    auth: AuthInfo,
-    sessionId: string,
-    docId?: string,
-    trace?: LangfuseTrace,
-  ): Promise<AgentState> {
-    const history = await this.historyService.getRecentMessages(sessionId);
-    const allowedFileIds = await this.documentService.getAccessibleFileIds(auth.role);
+  /**
+   * Converts chat history rows (from the DB) to LangChain BaseMessages.
+   * Roles other than 'human' are treated as AI messages.
+   */
+  private toBaseMessages(history: { role: string; content: string }[]): BaseMessage[] {
+    return history.flatMap((m): BaseMessage[] =>
+      m.role === 'human'
+        ? [new HumanMessage(m.content)]
+        : [new AIMessage(m.content)],
+    );
+  }
 
-    let state: AgentState = {
-      question,
-      questionVector: [],
-      history: history.map((m) => ({ role: m.role, content: m.content })),
-      retrievedChunks: [],
-      chunksAreRelevant: false,
-      answer: '',
-      sources: [],
-      retryCount: 0,
-      allowedFileIds,
-      docId,
-    };
-
-    const embedNode    = createEmbedNode(this.embeddingService);
-    const retrieveNode = createRetrieveNode(this.weaviateService, this.config);
-    const rerankNode   = createRerankNode(this.rerankerService);
-    const gradeNode    = createGradeNode(this.langchainService, this.langfuseService, trace);
-
-    state = { ...state, ...(await embedNode(state)) };
-    state = { ...state, ...(await retrieveNode(state)) };
-    state = { ...state, ...(await rerankNode(state)) };
-    state = { ...state, ...(await gradeNode(state)) };
-
-    return state;
+  /**
+   * Extracts the text content from the last AIMessage in the graph's final messages.
+   * Falls back to empty string if no AI message is present (error paths).
+   */
+  private extractAnswer(messages: BaseMessage[]): string {
+    const lastAI = [...messages].reverse().find((m): m is AIMessage => m instanceof AIMessage);
+    return typeof lastAI?.content === 'string' ? lastAI.content : '';
   }
 }

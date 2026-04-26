@@ -1,49 +1,48 @@
-import { Document } from '@langchain/core/documents';
+import { BaseMessage } from '@langchain/core/messages';
+import { Annotation } from '@langchain/langgraph';
 
 /**
- * The state object that flows through every node in the LangGraph.
- * Each node receives the full state and returns a partial update.
+ * Graph state for the agentic loop.
+ *
+ * - messages: full conversation history — human turns, AI responses, tool
+ *   calls, and tool results. New messages are appended each turn.
+ * - sources: document references accumulated from search_documents tool calls.
+ *   Returned to the client after the graph finishes so the UI can show citations.
+ *
+ * Request-scoped values that nodes need (allowedFileIds, docId) are NOT stored
+ * here — they are passed via LangGraph's `configurable` field so they stay out
+ * of the conversation state.
  */
-export interface AgentState {
-  /** The user's question */
-  question: string;
+export const AgentStateAnnotation = Annotation.Root({
+  messages: Annotation<BaseMessage[]>({
+    reducer: (x, y) => x.concat(y),
+    default: () => [],
+  }),
+  sources: Annotation<AnswerSource[]>({
+    reducer: (x, y) => x.concat(y),
+    default: () => [],
+  }),
+});
 
-  /** The embedded vector of the question (set by embed node) */
-  questionVector: number[];
+export type AgentState = typeof AgentStateAnnotation.State;
 
-  history: { role: 'human' | 'ai'; content: string }[];
-
-  /** Chunks retrieved from Weaviate (set by retrieve node) */
-  retrievedChunks: RetrievedChunk[];
-
-  /** Whether retrieved chunks are relevant (set by grade node) */
-  chunksAreRelevant: boolean;
-
-  /** The final generated answer (set by generate node) */
-  answer: string;
-
-  /** Source references for the answer (set by generate node) */
-  sources: AnswerSource[];
-
-  /** How many times we have retried retrieval */
-  retryCount: number;
-
-  /** File IDs this user is allowed to access (resolved from document_access table) */
-  allowedFileIds: string[];
-
-  /** Optional: filter search to a specific document */
-  docId?: string;
-}
-
-export interface RetrievedChunk {
-  content: string;
-  filename: string;
-  pageNumber: number;
-  score: number;
-}
-
+/**
+ * A document chunk reference returned to the client alongside the answer.
+ * Extracted from search_documents tool results and accumulated in state.sources.
+ */
 export interface AnswerSource {
   filename: string;
   pageNumber: number;
   excerpt: string;
+}
+
+/**
+ * Request-scoped values passed through LangGraph's configurable field.
+ * Every node and tool handler can read these without them being part of state.
+ */
+export interface AgentConfigurable {
+  /** File IDs this user is allowed to access */
+  allowedFileIds: string[];
+  /** Optional: scope search to a specific document */
+  docId?: string;
 }

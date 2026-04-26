@@ -4,6 +4,8 @@ import {
   Controller,
   Delete,
   Get,
+  InternalServerErrorException,
+  NotFoundException,
   Param,
   Patch,
   Post,
@@ -15,6 +17,7 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import { diskStorage } from 'multer';
 import { createReadStream, mkdirSync } from 'fs';
+import { access } from 'fs/promises';
 import { extname } from 'path';
 import { v4 as uuidv4 } from 'uuid';
 import type { Response } from 'express';
@@ -108,13 +111,25 @@ export class DocumentsController {
     if (!file) throw new BadRequestException('File not found');
     const filePath = this.fileService.getStoragePath(file.id);
 
+    await access(filePath).catch(() => {
+      throw new NotFoundException('File not found on disk');
+    });
+
     res.setHeader('Content-Type', file.fileMimeType);
     res.setHeader(
       'Content-Disposition',
       `attachment; filename="${encodeURIComponent(file.originalFileName)}"`,
     );
     res.setHeader('Content-Length', String(file.fileSize));
-    createReadStream(filePath).pipe(res);
+
+    const stream = createReadStream(filePath);
+    stream.on('error', (err) => {
+      if (!res.headersSent) {
+        throw new InternalServerErrorException('Failed to stream file');
+      }
+      res.destroy(err);
+    });
+    stream.pipe(res);
   }
 
   @Patch(':docId')

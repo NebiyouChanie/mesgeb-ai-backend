@@ -1,7 +1,17 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { CohereClient } from 'cohere-ai';
 import { AppConfigService } from '../../config/config.service';
-import { RetrievedChunk } from '../../agent/graph/state';
+
+/**
+ * A document chunk that can be passed to the reranker.
+ * Must have at minimum `content` and `score`. All other fields are passed through unchanged.
+ */
+export interface RetrievedChunk {
+  content: string;
+  filename: string;
+  pageNumber: number;
+  score: number;
+}
 
 @Injectable()
 export class RerankerService {

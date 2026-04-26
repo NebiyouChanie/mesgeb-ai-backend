@@ -1,0 +1,126 @@
+import { AIMessageChunk, ToolMessage } from '@langchain/core/messages';
+import { ToolCall } from '@langchain/core/messages/tool';
+import { RunnableConfig } from '@langchain/core/runnables';
+import { Injectable, Logger } from '@nestjs/common';
+
+import {
+  SearchDocumentsTool,
+  SearchDocumentsInput,
+} from '../tools/search-documents.tool';
+import { AgentState, AnswerSource } from '../state';
+
+@Injectable()
+export class ToolExecutionNode {
+  private readonly logger = new Logger(ToolExecutionNode.name);
+
+  constructor(private readonly searchDocumentsTool: SearchDocumentsTool) {}
+
+  /**
+   * The tool execution node — runs all tool calls requested by the last
+   * AI message in parallel, then returns the results as ToolMessages.
+   *
+   * Flow:
+   *   1. Read tool_calls from the last AIMessage in state
+   *   2. Dispatch each call to the matching tool handler (in parallel)
+   *   3. Collect ToolMessages + sources and return as state update
+   *
+   * The router will then send the updated state back to the generalist
+   * node so the LLM can reason over the tool results.
+   */
+  async invoke(
+    state: AgentState,
+    config?: RunnableConfig,
+  ): Promise<Partial<AgentState>> {
+    const lastMessage = state.messages[state.messages.length - 1];
+
+    const toolCalls: ToolCall[] =
+      (lastMessage as AIMessageChunk)?.tool_calls ?? [];
+
+    if (toolCalls.length === 0) {
+      this.logger.warn('Tool execution node reached with no tool calls in last message');
+      return {};
+    }
+
+    this.logger.debug(
+      `Tool execution: dispatching ${toolCalls.length} tool call(s) in parallel`,
+    );
+
+    // Run all tool calls in parallel — mirrors murr's Promise.allSettled pattern
+    const settled = await Promise.allSettled(
+      toolCalls.map((toolCall) => this.dispatch(toolCall, config)),
+    );
+
+    const toolMessages: ToolMessage[] = [];
+    const sources: AnswerSource[] = [];
+
+    for (let i = 0; i < settled.length; i++) {
+      const result = settled[i];
+      const toolCall = toolCalls[i];
+
+      if (result.status === 'fulfilled') {
+        toolMessages.push(result.value.toolMessage);
+        sources.push(...result.value.sources);
+      } else {
+        // Handler threw — build an error ToolMessage so the LLM knows what happened
+        this.logger.error(
+          `Tool call "${toolCall.name}" (id=${toolCall.id}) failed: ${result.reason?.message ?? result.reason}`,
+        );
+        toolMessages.push(
+          new ToolMessage({
+            tool_call_id: toolCall.id ?? '',
+            content: `Tool "${toolCall.name}" failed with error: ${result.reason?.message ?? 'Unknown error'}. Please try again or use a different approach.`,
+          }),
+        );
+      }
+    }
+
+    this.logger.debug(
+      `Tool execution done: ${toolMessages.length} result(s), ${sources.length} source(s)`,
+    );
+
+    return {
+      messages: toolMessages,
+      sources,
+    };
+  }
+
+  // ─── Private helpers ────────────────────────────────────────────────────────
+
+  /**
+   * Dispatches a single tool call to the matching handler.
+   * Returns the ToolMessage and sources produced by the handler.
+   *
+   * Adding a new tool in the future means adding a case here and
+   * injecting the tool class in the constructor.
+   */
+  private async dispatch(
+    toolCall: ToolCall,
+    config?: RunnableConfig,
+  ): Promise<{ toolMessage: ToolMessage; sources: AnswerSource[] }> {
+    const { name, args, id } = toolCall;
+    const toolCallId = id ?? '';
+
+    this.logger.debug(`Dispatching tool: "${name}" (id=${toolCallId})`);
+
+    switch (name) {
+      case 'search_documents': {
+        return this.searchDocumentsTool.handle(
+          args as SearchDocumentsInput,
+          toolCallId,
+          config ?? {},
+        );
+      }
+
+      default: {
+        this.logger.warn(`Unknown tool called by LLM: "${name}"`);
+        return {
+          toolMessage: new ToolMessage({
+            tool_call_id: toolCallId,
+            content: `Unknown tool "${name}". Available tools: search_documents.`,
+          }),
+          sources: [],
+        };
+      }
+    }
+  }
+}

@@ -1,6 +1,10 @@
 import { Module } from '@nestjs/common';
 import { AgentService } from './agent.service';
 import { AgentController } from './agent.controller';
+import { AgentGraphBuilder } from './graph/graph';
+import { GeneralistNode } from './graph/nodes/generalist.node';
+import { ToolExecutionNode } from './graph/nodes/tool-execution.node';
+import { SearchDocumentsTool } from './graph/tools/search-documents.tool';
 import { SharedModule } from '../shared/shared.module';
 import { VectorstoreModule } from '../vectorstore/vectorstore.module';
 import { DocumentsModule } from '../documents/documents.module';
@@ -9,7 +13,13 @@ import { ChatModule } from '../chat/chat.module';
 @Module({
   imports: [SharedModule, VectorstoreModule, DocumentsModule, ChatModule],
   controllers: [AgentController],
-  providers: [AgentService],
+  providers: [
+    AgentService,
+    AgentGraphBuilder,
+    GeneralistNode,
+    ToolExecutionNode,
+    SearchDocumentsTool,
+  ],
   exports: [AgentService],
 })
 export class AgentModule {}
