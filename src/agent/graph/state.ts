@@ -8,6 +8,8 @@ import { Annotation } from '@langchain/langgraph';
  *   calls, and tool results. New messages are appended each turn.
  * - sources: document references accumulated from search_documents tool calls.
  *   Returned to the client after the graph finishes so the UI can show citations.
+ * - charts: chart configs accumulated from plot_chart tool calls.
+ *   Sent to the client via SSE so the UI can render them inline.
  *
  * Request-scoped values that nodes need (allowedFileIds, docId) are NOT stored
  * here — they are passed via LangGraph's `configurable` field so they stay out
@@ -19,6 +21,10 @@ export const AgentStateAnnotation = Annotation.Root({
     default: () => [],
   }),
   sources: Annotation<AnswerSource[]>({
+    reducer: (x, y) => x.concat(y),
+    default: () => [],
+  }),
+  charts: Annotation<ChartConfig[]>({
     reducer: (x, y) => x.concat(y),
     default: () => [],
   }),
@@ -34,6 +40,29 @@ export interface AnswerSource {
   filename: string;
   pageNumber: number;
   excerpt: string;
+}
+
+export interface ChartDataset {
+  label: string;
+  data: number[];
+  backgroundColor?: string | string[];
+  borderColor?: string | string[];
+}
+
+export interface ChartScaleAxis {
+  display?: boolean;
+  title?: { display?: boolean; text?: string };
+}
+
+export interface ChartConfig {
+  type: 'line' | 'bar' | 'pie';
+  title?: string;
+  labels: string[];
+  datasets: ChartDataset[];
+  options?: {
+    responsive?: boolean;
+    scales?: { x?: ChartScaleAxis; y?: ChartScaleAxis };
+  };
 }
 
 /**

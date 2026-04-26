@@ -15,7 +15,11 @@ import {
   FindDocumentTool,
   FindDocumentInput,
 } from '../tools/find-document.tool';
-import { AgentState, AnswerSource } from '../state';
+import {
+  PlotChartTool,
+  PlotChartInput,
+} from '../tools/plot-chart.tool';
+import { AgentState, AnswerSource, ChartConfig } from '../state';
 
 @Injectable()
 export class ToolExecutionNode {
@@ -25,6 +29,7 @@ export class ToolExecutionNode {
     private readonly searchDocumentsTool: SearchDocumentsTool,
     private readonly generateReportTool: GenerateReportTool,
     private readonly findDocumentTool: FindDocumentTool,
+    private readonly plotChartTool: PlotChartTool,
   ) {}
 
   /**
@@ -64,6 +69,7 @@ export class ToolExecutionNode {
 
     const toolMessages: ToolMessage[] = [];
     const sources: AnswerSource[] = [];
+    const charts: ChartConfig[] = [];
 
     for (let i = 0; i < settled.length; i++) {
       const result = settled[i];
@@ -72,6 +78,7 @@ export class ToolExecutionNode {
       if (result.status === 'fulfilled') {
         toolMessages.push(result.value.toolMessage);
         sources.push(...result.value.sources);
+        charts.push(...(result.value.charts ?? []));
       } else {
         // Handler threw — build an error ToolMessage so the LLM knows what happened
         this.logger.error(
@@ -87,12 +94,13 @@ export class ToolExecutionNode {
     }
 
     this.logger.debug(
-      `Tool execution done: ${toolMessages.length} result(s), ${sources.length} source(s)`,
+      `Tool execution done: ${toolMessages.length} result(s), ${sources.length} source(s), ${charts.length} chart(s)`,
     );
 
     return {
       messages: toolMessages,
       sources,
+      charts,
     };
   }
 
@@ -108,7 +116,7 @@ export class ToolExecutionNode {
   private async dispatch(
     toolCall: ToolCall,
     config?: RunnableConfig,
-  ): Promise<{ toolMessage: ToolMessage; sources: AnswerSource[] }> {
+  ): Promise<{ toolMessage: ToolMessage; sources: AnswerSource[]; charts?: ChartConfig[] }> {
     const { name, args, id } = toolCall;
     const toolCallId = id ?? '';
 
@@ -139,14 +147,23 @@ export class ToolExecutionNode {
         );
       }
 
+      case 'plot_chart': {
+        return this.plotChartTool.handle(
+          args as PlotChartInput,
+          toolCallId,
+          config ?? {},
+        );
+      }
+
       default: {
         this.logger.warn(`Unknown tool called by LLM: "${name}"`);
         return {
           toolMessage: new ToolMessage({
             tool_call_id: toolCallId,
-            content: `Unknown tool "${name}". Available tools: search_documents, generate_report, find_document.`,
+            content: `Unknown tool "${name}". Available tools: search_documents, generate_report, find_document, plot_chart.`,
           }),
           sources: [],
+          charts: [],
         };
       }
     }

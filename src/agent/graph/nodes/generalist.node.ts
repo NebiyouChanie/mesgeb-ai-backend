@@ -12,6 +12,7 @@ import { GENERALIST_SYSTEM_PROMPT } from '../prompts';
 import { SearchDocumentsTool } from '../tools/search-documents.tool';
 import { GenerateReportTool } from '../tools/generate-report.tool';
 import { FindDocumentTool } from '../tools/find-document.tool';
+import { PlotChartTool } from '../tools/plot-chart.tool';
 import { AgentState } from '../state';
 
 @Injectable()
@@ -23,6 +24,7 @@ export class GeneralistNode {
     private readonly searchDocumentsTool: SearchDocumentsTool,
     private readonly generateReportTool: GenerateReportTool,
     private readonly findDocumentTool: FindDocumentTool,
+    private readonly plotChartTool: PlotChartTool,
   ) {}
 
   /**
@@ -47,6 +49,7 @@ export class GeneralistNode {
       this.findDocumentTool.tool,
       this.searchDocumentsTool.tool,
       this.generateReportTool.tool,
+      this.plotChartTool.tool,
     ]);
 
     const messages: BaseMessage[] = [

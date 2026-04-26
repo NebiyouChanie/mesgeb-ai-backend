@@ -132,6 +132,9 @@ export class AgentService {
       );
 
       subject.next({ data: JSON.stringify({ type: 'sources', data: finalState.sources }) });
+      if (finalState.charts.length > 0) {
+        subject.next({ data: JSON.stringify({ type: 'charts', data: finalState.charts }) });
+      }
       subject.next({ data: JSON.stringify({ type: 'end' }) });
 
       await this.historyService.saveMessage(sessionId, 'human', question);
