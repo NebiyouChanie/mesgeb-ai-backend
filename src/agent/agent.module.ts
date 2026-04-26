@@ -5,6 +5,8 @@ import { AgentGraphBuilder } from './graph/graph';
 import { GeneralistNode } from './graph/nodes/generalist.node';
 import { ToolExecutionNode } from './graph/nodes/tool-execution.node';
 import { SearchDocumentsTool } from './graph/tools/search-documents.tool';
+import { GenerateReportTool } from './graph/tools/generate-report.tool';
+import { FindDocumentTool } from './graph/tools/find-document.tool';
 import { SharedModule } from '../shared/shared.module';
 import { VectorstoreModule } from '../vectorstore/vectorstore.module';
 import { DocumentsModule } from '../documents/documents.module';
@@ -19,6 +21,8 @@ import { ChatModule } from '../chat/chat.module';
     GeneralistNode,
     ToolExecutionNode,
     SearchDocumentsTool,
+    GenerateReportTool,
+    FindDocumentTool,
   ],
   exports: [AgentService],
 })

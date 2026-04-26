@@ -78,12 +78,6 @@ export class SearchDocumentsTool {
   /**
    * Executes the search_documents tool.
    * Called by the tool execution node when the LLM invokes this tool.
-   *
-   * Flow: embed query → vector search Weaviate → rerank → format result
-   *
-   * @param input   Parsed tool call arguments from the LLM
-   * @param toolCallId  LangChain tool call ID, used to build the ToolMessage
-   * @param config  LangGraph config carrying AgentConfigurable (allowedFileIds, docId)
    */
   async handle(
     input: SearchDocumentsInput,
@@ -99,70 +93,20 @@ export class SearchDocumentsTool {
     );
 
     try {
-      // 1. Embed the query
-      const queryVector = await this.embeddingService.embedText(input.query);
+      const { text, sources } = await this.searchRaw(input.query, docId, allowedFileIds);
 
-      // 2. Retrieve from Weaviate
-      const rawResults = await this.weaviateService.search(
-        input.query,
-        queryVector,
-        this.config.topKRetrieval,
-        allowedFileIds,
-        docId,
-      );
-
-      // 3. Apply minimum score filter
-      const filtered = rawResults.filter(
-        (r) => r.score >= this.config.minChunkScore,
-      );
-
-      this.logger.debug(
-        `search_documents: retrieved ${rawResults.length} chunks, ${filtered.length} above min score`,
-      );
-
-      if (filtered.length === 0) {
-        return this.buildEmptyResult(toolCallId, input.query);
+      if (!text) {
+        return {
+          toolMessage: new ToolMessage({
+            tool_call_id: toolCallId,
+            content: `No relevant document chunks found for query: "${input.query}". The knowledge base may not contain information on this topic, or try rephrasing the query.`,
+          }),
+          sources: [],
+        };
       }
-
-      // 4. Rerank with Cohere if enabled
-      let finalChunks: { content: string; filename: string; pageNumber: number }[] =
-        filtered.map((r) => r.chunk);
-
-      if (this.config.cohereEnabled && filtered.length > 1) {
-        const chunksToRerank: RetrievedChunk[] = filtered.map((r) => ({
-          content:    r.chunk.content,
-          filename:   r.chunk.filename,
-          pageNumber: r.chunk.pageNumber,
-          score:      r.score,
-        }));
-
-        const reranked = await this.rerankerService.rerank(input.query, chunksToRerank);
-        finalChunks = reranked;
-
-        this.logger.debug(
-          `search_documents: reranked to ${finalChunks.length} chunks`,
-        );
-      }
-
-      // 5. Build sources for state (returned to client as citations)
-      const sources: AnswerSource[] = finalChunks.map((chunk) => ({
-        filename: chunk.filename,
-        pageNumber: chunk.pageNumber,
-        excerpt: chunk.content.slice(0, 200) + (chunk.content.length > 200 ? '...' : ''),
-      }));
-
-      // 6. Format result string for the LLM
-      const resultText = this.formatChunksForLlm(finalChunks, input.query);
-
-      this.logger.debug(
-        `search_documents: returning ${finalChunks.length} chunks to LLM`,
-      );
 
       return {
-        toolMessage: new ToolMessage({
-          tool_call_id: toolCallId,
-          content: resultText,
-        }),
+        toolMessage: new ToolMessage({ tool_call_id: toolCallId, content: text }),
         sources,
       };
     } catch (error) {
@@ -181,22 +125,70 @@ export class SearchDocumentsTool {
     }
   }
 
-  // ─── Private helpers ────────────────────────────────────────────────────────
-
-  private buildEmptyResult(
-    toolCallId: string,
+  /**
+   * Core search logic shared by handle() and GenerateReportTool.
+   * Returns the formatted text for the LLM and sources for state.
+   * Returns { text: '', sources: [] } when no results are found.
+   */
+  async searchRaw(
     query: string,
-  ): SearchDocumentsHandlerResult {
-    this.logger.debug(`search_documents: no results for query="${query.slice(0, 60)}"`);
+    docId: string | undefined,
+    allowedFileIds: string[],
+  ): Promise<{ text: string; sources: AnswerSource[] }> {
+    // 1. Embed the query
+    const queryVector = await this.embeddingService.embedText(query);
 
-    return {
-      toolMessage: new ToolMessage({
-        tool_call_id: toolCallId,
-        content: `No relevant document chunks found for query: "${query}". The knowledge base may not contain information on this topic, or try rephrasing the query.`,
-      }),
-      sources: [],
-    };
+    // 2. Retrieve from Weaviate
+    const rawResults = await this.weaviateService.search(
+      query,
+      queryVector,
+      this.config.topKRetrieval,
+      allowedFileIds,
+      docId,
+    );
+
+    // 3. Apply minimum score filter
+    const filtered = rawResults.filter((r) => r.score >= this.config.minChunkScore);
+
+    this.logger.debug(
+      `searchRaw: query="${query.slice(0, 60)}" → ${rawResults.length} raw, ${filtered.length} above min score`,
+    );
+
+    if (filtered.length === 0) {
+      return { text: '', sources: [] };
+    }
+
+    // 4. Rerank with Cohere if enabled
+    let finalChunks: { content: string; filename: string; pageNumber: number }[] =
+      filtered.map((r) => r.chunk);
+
+    if (this.config.cohereEnabled && filtered.length > 1) {
+      const chunksToRerank: RetrievedChunk[] = filtered.map((r) => ({
+        content:    r.chunk.content,
+        filename:   r.chunk.filename,
+        pageNumber: r.chunk.pageNumber,
+        score:      r.score,
+      }));
+
+      finalChunks = await this.rerankerService.rerank(query, chunksToRerank);
+
+      this.logger.debug(`searchRaw: reranked to ${finalChunks.length} chunks`);
+    }
+
+    // 5. Build sources
+    const sources: AnswerSource[] = finalChunks.map((chunk) => ({
+      filename: chunk.filename,
+      pageNumber: chunk.pageNumber,
+      excerpt: chunk.content.slice(0, 200) + (chunk.content.length > 200 ? '...' : ''),
+    }));
+
+    // 6. Format for LLM
+    const text = this.formatChunksForLlm(finalChunks, query);
+
+    return { text, sources };
   }
+
+  // ─── Private helpers ────────────────────────────────────────────────────────
 
   private formatChunksForLlm(
     chunks: { content: string; filename: string; pageNumber: number }[],

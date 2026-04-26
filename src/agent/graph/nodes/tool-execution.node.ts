@@ -7,13 +7,25 @@ import {
   SearchDocumentsTool,
   SearchDocumentsInput,
 } from '../tools/search-documents.tool';
+import {
+  GenerateReportTool,
+  GenerateReportInput,
+} from '../tools/generate-report.tool';
+import {
+  FindDocumentTool,
+  FindDocumentInput,
+} from '../tools/find-document.tool';
 import { AgentState, AnswerSource } from '../state';
 
 @Injectable()
 export class ToolExecutionNode {
   private readonly logger = new Logger(ToolExecutionNode.name);
 
-  constructor(private readonly searchDocumentsTool: SearchDocumentsTool) {}
+  constructor(
+    private readonly searchDocumentsTool: SearchDocumentsTool,
+    private readonly generateReportTool: GenerateReportTool,
+    private readonly findDocumentTool: FindDocumentTool,
+  ) {}
 
   /**
    * The tool execution node — runs all tool calls requested by the last
@@ -111,12 +123,28 @@ export class ToolExecutionNode {
         );
       }
 
+      case 'generate_report': {
+        return this.generateReportTool.handle(
+          args as GenerateReportInput,
+          toolCallId,
+          config ?? {},
+        );
+      }
+
+      case 'find_document': {
+        return this.findDocumentTool.handle(
+          args as FindDocumentInput,
+          toolCallId,
+          config ?? {},
+        );
+      }
+
       default: {
         this.logger.warn(`Unknown tool called by LLM: "${name}"`);
         return {
           toolMessage: new ToolMessage({
             tool_call_id: toolCallId,
-            content: `Unknown tool "${name}". Available tools: search_documents.`,
+            content: `Unknown tool "${name}". Available tools: search_documents, generate_report, find_document.`,
           }),
           sources: [],
         };

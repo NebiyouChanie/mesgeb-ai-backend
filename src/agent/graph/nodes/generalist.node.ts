@@ -10,6 +10,8 @@ import { Injectable, Logger } from '@nestjs/common';
 import { LangchainService } from '../../../shared/llm/langchain.service';
 import { GENERALIST_SYSTEM_PROMPT } from '../prompts';
 import { SearchDocumentsTool } from '../tools/search-documents.tool';
+import { GenerateReportTool } from '../tools/generate-report.tool';
+import { FindDocumentTool } from '../tools/find-document.tool';
 import { AgentState } from '../state';
 
 @Injectable()
@@ -19,6 +21,8 @@ export class GeneralistNode {
   constructor(
     private readonly langchainService: LangchainService,
     private readonly searchDocumentsTool: SearchDocumentsTool,
+    private readonly generateReportTool: GenerateReportTool,
+    private readonly findDocumentTool: FindDocumentTool,
   ) {}
 
   /**
@@ -39,7 +43,11 @@ export class GeneralistNode {
   ): Promise<Partial<AgentState>> {
     const llm = this.langchainService.getDefaultModel();
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const llmWithTools = (llm as any).bindTools([this.searchDocumentsTool.tool]);
+    const llmWithTools = (llm as any).bindTools([
+      this.findDocumentTool.tool,
+      this.searchDocumentsTool.tool,
+      this.generateReportTool.tool,
+    ]);
 
     const messages: BaseMessage[] = [
       new SystemMessage(GENERALIST_SYSTEM_PROMPT),
