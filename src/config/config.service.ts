@@ -6,6 +6,10 @@ export class AppConfigService {
   get googleApiKey(): string | undefined {
     return process.env.GOOGLE_API_KEY;
   }
+  
+  get deepseekApiKey(): string | undefined {
+    return process.env.DEEPSEEK_API_KEY;
+  }
 
   get openaiApiKey(): string | undefined {
     return process.env.OPENAI_API_KEY;

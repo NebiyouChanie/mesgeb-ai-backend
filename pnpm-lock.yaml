@@ -17,6 +17,9 @@ importers:
       '@langchain/core':
         specifier: ^1.1.36
         version: 1.1.41(openai@6.34.0(zod@4.3.6))
+      '@langchain/deepseek':
+        specifier: ^1.0.25
+        version: 1.0.25(@langchain/core@1.1.41(openai@6.34.0(zod@4.3.6)))
       '@langchain/google-genai':
         specifier: ^2.1.26
         version: 2.1.28(@langchain/core@1.1.41(openai@6.34.0(zod@4.3.6)))
@@ -927,6 +930,12 @@ packages:
     resolution: {integrity: sha512-KdoNEf1YVJ9jnOP+smq4O6teu63tE7GDUryOnZ2lVfooHLrHK/ECUadjOcDSCK/yk/xBw/8nexJ3ZNBMtKnstw==}
     engines: {node: '>=20'}
 
+  '@langchain/deepseek@1.0.25':
+    resolution: {integrity: sha512-8IvUmS6oeSRt129Z6d7MUqBeQlVmOiP7EfLGWCTh8BMCg6IA0n8uAb7057ryOUgzuVF6GtAAJVKmFF0CnOSIJQ==}
+    engines: {node: '>=20'}
+    peerDependencies:
+      '@langchain/core': ^1.0.0
+
   '@langchain/google-genai@2.1.28':
     resolution: {integrity: sha512-iTzNYWST8hTRqOXZdme18tq5GnCUwtrrJECE51ZCjg6Vg0mPsV44amdC+/bc+UK0+uphKWESGWs277aAyM2MlA==}
     engines: {node: '>=20'}
@@ -981,6 +990,12 @@ packages:
     engines: {node: '>=20'}
     peerDependencies:
       '@langchain/core': ^1.1.39
+
+  '@langchain/openai@1.4.5':
+    resolution: {integrity: sha512-bQ2WMIZfSh02trJLYSAtiIcD3j6EBCiAm9nw0dZWQsVaUxmWc3JJqs8uUte6AkMazmLHzcUIw+14UkXO5fRJvQ==}
+    engines: {node: '>=20'}
+    peerDependencies:
+      '@langchain/core': ^1.1.42
 
   '@langchain/textsplitters@1.0.1':
     resolution: {integrity: sha512-rheJlB01iVtrOUzttscutRgLybPH9qR79EyzBEbf1u97ljWyuxQfCwIWK+SjoQTM9O8M7GGLLRBSYE26Jmcoww==}
@@ -4848,6 +4863,13 @@ snapshots:
       - openai
       - ws
 
+  '@langchain/deepseek@1.0.25(@langchain/core@1.1.41(openai@6.34.0(zod@4.3.6)))':
+    dependencies:
+      '@langchain/core': 1.1.41(openai@6.34.0(zod@4.3.6))
+      '@langchain/openai': 1.4.5(@langchain/core@1.1.41(openai@6.34.0(zod@4.3.6)))
+    transitivePeerDependencies:
+      - ws
+
   '@langchain/google-genai@2.1.28(@langchain/core@1.1.41(openai@6.34.0(zod@4.3.6)))':
     dependencies:
       '@google/generative-ai': 0.24.1
@@ -4891,6 +4913,15 @@ snapshots:
       uuid: 10.0.0
 
   '@langchain/openai@1.4.4(@langchain/core@1.1.41(openai@6.34.0(zod@4.3.6)))':
+    dependencies:
+      '@langchain/core': 1.1.41(openai@6.34.0(zod@4.3.6))
+      js-tiktoken: 1.0.21
+      openai: 6.34.0(zod@4.3.6)
+      zod: 4.3.6
+    transitivePeerDependencies:
+      - ws
+
+  '@langchain/openai@1.4.5(@langchain/core@1.1.41(openai@6.34.0(zod@4.3.6)))':
     dependencies:
       '@langchain/core': 1.1.41(openai@6.34.0(zod@4.3.6))
       js-tiktoken: 1.0.21

@@ -68,6 +68,24 @@ export const MODEL_REGISTRY: Record<ModelIdentifier, ModelRegistryEntry> = {
     capabilities: { vision: true, fast: true },
   },
 
+  // ─── Deepseek ───────────────────────────────────────────────────────────
+  [ModelIdentifier.DEEPSEEK_V4_PRO]: {
+    identifier: ModelIdentifier.DEEPSEEK_V4_PRO,
+    label: 'Deepseek V4 Pro',
+    providers: [
+      { provider: 'deepseek', deploymentName: 'deepseek-chat' },
+    ],
+    capabilities: { vision: false, fast: false },
+  },
+  [ModelIdentifier.DEEPSEEK_CHAT]: {
+    identifier: ModelIdentifier.DEEPSEEK_CHAT,
+    label: 'Deepseek Chat',
+    providers: [
+      { provider: 'deepseek', deploymentName: 'deepseek-chat' },
+    ],
+    capabilities: { vision: false, fast: false },
+   },
+
   // ─── OpenAI ──────────────────────────────────────────────────────────────
   [ModelIdentifier.GPT_4O_MINI]: {
     identifier: ModelIdentifier.GPT_4O_MINI,

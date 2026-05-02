@@ -14,6 +14,10 @@ export enum ModelIdentifier {
   GEMINI_3_FLASH_PREVIEW = 'gemini-3-flash-preview',
   GEMINI_3_1_FLASH_IMAGE_PREVIEW = 'gemini-3.1-flash-image-preview',
 
+  // Deepseek
+  DEEPSEEK_V4_PRO = 'deepseek-v4-pro',
+  DEEPSEEK_CHAT = 'deepseek-chat',
+
   // OpenAI (paid)
   GPT_4O_MINI = 'gpt-4o-mini',
   GPT_4O      = 'gpt-4o',
@@ -43,7 +47,7 @@ export enum EmbeddingModelIdentifier {
   OLLAMA_NOMIC = 'ollama-nomic-embed',
 }
 
-export type LlmProvider = 'google' | 'openai' | 'anthropic' | 'ollama';
+export type LlmProvider = 'google' | 'openai' | 'anthropic' | 'ollama' | 'deepseek';
 export type EmbeddingProvider = 'google' | 'openai' | 'ollama';
 
 export interface ProviderDeployment {

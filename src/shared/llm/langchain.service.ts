@@ -2,6 +2,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import { ChatGoogleGenerativeAI } from '@langchain/google-genai';
+import { ChatDeepSeek } from '@langchain/deepseek';
 import { ChatOpenAI } from '@langchain/openai';
 import { ChatAnthropic } from '@langchain/anthropic';
 import { ChatOllama } from '@langchain/ollama';
@@ -70,6 +71,16 @@ export class LangchainService {
           model: deployment.deploymentName,
           apiKey,
           temperature: 0,   // 0 = deterministic, better for RAG
+        });
+      }
+
+      case 'deepseek': {
+        const apiKey = this.config.deepseekApiKey;
+        if (!apiKey) return null;
+        return new ChatDeepSeek({
+          model: deployment.deploymentName,
+          apiKey,
+          temperature: 0,
         });
       }
 
