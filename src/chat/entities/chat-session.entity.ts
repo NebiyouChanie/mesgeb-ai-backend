@@ -11,6 +11,12 @@ export class ChatSessionEntity {
   @Column({ default: 'New Conversation' })
   title: string;
 
+  @Column({ type: 'text', nullable: true })
+  summary: string | null;
+
+  @Column({ default: 0 })
+  summarizedUpToCount: number;
+
   @CreateDateColumn()
   createdAt: Date;
 }

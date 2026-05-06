@@ -6,6 +6,7 @@ import { AIMessage, HumanMessage, BaseMessage } from '@langchain/core/messages';
 import { AppConfigService } from '../config/config.service';
 import { DocumentService } from '../documents/document.service';
 import { ChatHistoryService } from '../chat/chat-history.service';
+import { ConversationSummarizerService } from '../chat/conversation-summarizer.service';
 import { LangfuseService, LangfuseTrace } from '../shared/langfuse/langfuse.service';
 import type { AuthInfo } from '../auth/auth.types';
 import { AgentGraphBuilder } from './graph/graph';
@@ -27,6 +28,7 @@ export class AgentService {
     private readonly config: AppConfigService,
     private readonly documentService: DocumentService,
     private readonly historyService: ChatHistoryService,
+    private readonly summarizer: ConversationSummarizerService,
     private readonly langfuseService: LangfuseService,
   ) {}
 
@@ -34,11 +36,10 @@ export class AgentService {
     this.logger.log(`Processing question: "${question}" for user: ${auth.userId}`);
 
     const resolvedSessionId = await this.historyService.getOrCreateSession(sessionId, auth);
-    const history = await this.historyService.getRecentMessages(resolvedSessionId);
-    const isNewSession = history.length === 0;
+    const isNewSession = (await this.historyService.countMessages(resolvedSessionId)) === 0;
     const allowedFileIds = await this.documentService.getAccessibleFileIds(auth.role);
 
-    const historyMessages = this.toBaseMessages(history);
+    const historyMessages = await this.summarizer.prepareHistory(resolvedSessionId);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const configurable: AgentConfigurable & Record<string, any> = {
       thread_id: resolvedSessionId,
@@ -70,11 +71,7 @@ export class AgentService {
 
   async startChat(question: string, auth: AuthInfo, sessionId?: string, docId?: string): Promise<string> {
     const resolvedSessionId = await this.historyService.getOrCreateSession(sessionId, auth);
-
-    // Load history before creating the subject so runGeneration receives a clean snapshot
-    // (the current question has NOT been saved yet, so it won't appear in history)
-    const history = await this.historyService.getRecentMessages(resolvedSessionId);
-    const isNewSession = history.length === 0;
+    const isNewSession = (await this.historyService.countMessages(resolvedSessionId)) === 0;
 
     const subject = new Subject<MessageEvent>();
     this.streams.set(resolvedSessionId, subject);
@@ -82,7 +79,7 @@ export class AgentService {
     const trace = this.langfuseService.createTrace(resolvedSessionId, question, auth.userId);
 
     // Fire and forget — SSE stream is open while this runs in background
-    this.runGeneration(question, auth, resolvedSessionId, history, docId, subject, isNewSession, trace);
+    this.runGeneration(question, auth, resolvedSessionId, docId, subject, isNewSession, trace);
 
     return resolvedSessionId;
   }
@@ -99,7 +96,6 @@ export class AgentService {
     question: string,
     auth: AuthInfo,
     sessionId: string,
-    chatHistory: { role: string; content: string }[],
     docId: string | undefined,
     subject: Subject<MessageEvent>,
     isNewSession: boolean,
@@ -109,7 +105,7 @@ export class AgentService {
       subject.next({ data: JSON.stringify({ type: 'start' }) });
 
       const allowedFileIds = await this.documentService.getAccessibleFileIds(auth.role);
-      const historyMessages = this.toBaseMessages(chatHistory);
+      const historyMessages = await this.summarizer.prepareHistory(sessionId);
 
       let fullAnswer = '';
       const writer = (token: string) => {
@@ -149,18 +145,6 @@ export class AgentService {
       this.streams.delete(sessionId);
       await this.langfuseService.flush();
     }
-  }
-
-  /**
-   * Converts chat history rows (from the DB) to LangChain BaseMessages.
-   * Roles other than 'human' are treated as AI messages.
-   */
-  private toBaseMessages(history: { role: string; content: string }[]): BaseMessage[] {
-    return history.flatMap((m): BaseMessage[] =>
-      m.role === 'human'
-        ? [new HumanMessage(m.content)]
-        : [new AIMessage(m.content)],
-    );
   }
 
   /**

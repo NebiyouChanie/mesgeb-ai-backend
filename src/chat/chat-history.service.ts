@@ -60,6 +60,10 @@ export class ChatHistoryService {
     );
   }
 
+  async countMessages(sessionId: string): Promise<number> {
+    return this.messages.count({ where: { sessionId } });
+  }
+
   async listSessions(userId: string): Promise<ChatSessionEntity[]> {
     return this.sessions.find({
       where: { userId },
