@@ -176,6 +176,27 @@ export class DocumentService {
     return doc;
   }
 
+  /**
+   * Like getById but also allows access for public documents and role-shared
+   * documents. Used by the download/view endpoint so citation panel links work
+   * for documents the user can search but does not own.
+   */
+  async getByIdAccessible(docId: string, userId: string, role: string): Promise<DocumentEntity> {
+    const doc = await this.docRepo.findOne({ where: { id: docId } });
+    if (!doc) throw new NotFoundException('Document not found');
+
+    const isOwner = doc.userId === userId;
+    const isPublic = doc.isPublic;
+    const hasRole = Array.isArray(doc.allowedRoles) && (
+      doc.allowedRoles.includes(role) || doc.allowedRoles.includes('admin')
+    );
+
+    if (!isOwner && !isPublic && !hasRole) {
+      throw new NotFoundException('Document not found');
+    }
+    return doc;
+  }
+
   async createFolder(
     userId: string,
     folderName: string,

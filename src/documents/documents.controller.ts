@@ -106,7 +106,7 @@ export class DocumentsController {
     @Param('docId') docId: string,
     @Res() res: Response,
   ) {
-    const doc = await this.documentService.getById(docId, auth.userId);
+    const doc = await this.documentService.getByIdAccessible(docId, auth.userId, auth.role);
     const file = await this.fileService.getById(doc.fileId);
     if (!file) throw new BadRequestException('File not found');
     const filePath = this.fileService.getStoragePath(file.id);
