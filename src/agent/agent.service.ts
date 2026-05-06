@@ -48,7 +48,7 @@ export class AgentService {
 
     const finalState: AgentState = await this.graphBuilder.getGraph().invoke(
       { messages: [...historyMessages, new HumanMessage(question)] },
-      { configurable },
+      { configurable, recursionLimit: 25 },
     );
 
     const answer = this.extractAnswer(finalState.messages);
@@ -128,7 +128,7 @@ export class AgentService {
 
       const finalState: AgentState = await this.graphBuilder.getGraph().invoke(
         { messages: [...historyMessages, new HumanMessage(question)] },
-        { configurable },
+        { configurable, recursionLimit: 25 },
       );
 
       subject.next({ data: JSON.stringify({ type: 'sources', data: finalState.sources }) });

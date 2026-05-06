@@ -73,6 +73,9 @@ export class EmbeddingService {
   async embedText(text: string): Promise<number[]> {
     const embeddings = this.getDefaultEmbeddings();
     const vectors = await embeddings.embedDocuments([text]);
+    if (!vectors[0]?.length) {
+      throw new Error(`Embedding API returned empty vector for input: "${text.slice(0, 80)}"`);
+    }
     return vectors[0];
   }
 

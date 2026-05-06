@@ -18,13 +18,19 @@ export interface GenerateReportHandlerResult {
 
 const ReportSectionSchema = z.object({
   sectionTitle: z.string().min(1).describe('The title of this report section.'),
-  query: z.string().min(1).describe('A focused search query to retrieve content for this section.'),
+  query: z.string().min(1).describe(
+    'A broad search query for this section derived from the user\'s original question. ' +
+    'Must be general enough to find content across ALL document types (resume, CV, certificates, reports). ' +
+    'Do NOT add specifics (dates, IDs, advisor names) that were not in the user\'s question.',
+  ),
   docId: z
     .string()
     .optional()
     .describe(
-      'Optional document ID to scope this section search to a single document. ' +
-        'Use this when the user is asking about a specific document to avoid pulling in unrelated content.',
+      'Optional document ID to scope this section to one document. ' +
+        'Only set this when the user explicitly asked about a specific document. ' +
+        'Leave unset for person overviews, topic summaries, or any cross-document query — ' +
+        'setting it will prevent finding content from other relevant documents.',
     ),
 });
 
