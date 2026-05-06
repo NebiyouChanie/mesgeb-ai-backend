@@ -40,6 +40,7 @@ export interface AnswerSource {
   filename: string;
   pageNumber: number;
   excerpt: string;
+  documentId: string;
 }
 
 export interface ChartDataset {

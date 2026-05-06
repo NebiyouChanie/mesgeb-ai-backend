@@ -159,7 +159,7 @@ export class SearchDocumentsTool {
     }
 
     // 4. Rerank with Cohere if enabled
-    let finalChunks: { content: string; filename: string; pageNumber: number }[] =
+    let finalChunks: { content: string; filename: string; pageNumber: number; docId: string }[] =
       filtered.map((r) => r.chunk);
 
     if (this.config.cohereEnabled && filtered.length > 1) {
@@ -168,6 +168,7 @@ export class SearchDocumentsTool {
         filename:   r.chunk.filename,
         pageNumber: r.chunk.pageNumber,
         score:      r.score,
+        docId:      r.chunk.docId,
       }));
 
       finalChunks = await this.rerankerService.rerank(query, chunksToRerank);
@@ -177,9 +178,10 @@ export class SearchDocumentsTool {
 
     // 5. Build sources
     const sources: AnswerSource[] = finalChunks.map((chunk) => ({
-      filename: chunk.filename,
+      filename:   chunk.filename,
       pageNumber: chunk.pageNumber,
-      excerpt: chunk.content.slice(0, 200) + (chunk.content.length > 200 ? '...' : ''),
+      documentId: chunk.docId,
+      excerpt:    this.extractBestExcerpt(chunk.content, query),
     }));
 
     // 6. Format for LLM
@@ -189,6 +191,45 @@ export class SearchDocumentsTool {
   }
 
   // ─── Private helpers ────────────────────────────────────────────────────────
+
+  /**
+   * Extracts the 1–2 sentences from a chunk that best overlap with the query terms.
+   * Simple TF-IDF token overlap — free, instant, no LLM call.
+   * Big improvement over head-truncation: shows the relevant sentence, not the heading.
+   */
+  private extractBestExcerpt(content: string, query: string, maxChars = 300): string {
+    const sentences = content
+      .split(/(?<=[.!?።])\s+/)
+      .map((s) => s.trim())
+      .filter((s) => s.length > 10);
+
+    if (sentences.length <= 1) return content.slice(0, maxChars);
+
+    const queryTerms = new Set(
+      query.toLowerCase().split(/[\s,.\-–]+/).filter((t) => t.length > 2),
+    );
+
+    const scored = sentences.map((sentence, index) => {
+      const sentenceTerms = new Set(
+        sentence.toLowerCase().split(/[\s,.\-–]+/).filter((t) => t.length > 2),
+      );
+      let overlap = 0;
+      for (const term of queryTerms) {
+        if (sentenceTerms.has(term)) overlap++;
+      }
+      return { sentence, score: queryTerms.size > 0 ? overlap / queryTerms.size : 0, index };
+    });
+
+    const top2 = scored
+      .slice()
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 2)
+      .sort((a, b) => a.index - b.index)
+      .map((s) => s.sentence);
+
+    const excerpt = top2.join(' ');
+    return excerpt.length > maxChars ? excerpt.slice(0, maxChars) + '...' : excerpt;
+  }
 
   private formatChunksForLlm(
     chunks: { content: string; filename: string; pageNumber: number }[],

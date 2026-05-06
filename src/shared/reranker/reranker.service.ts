@@ -11,6 +11,7 @@ export interface RetrievedChunk {
   filename: string;
   pageNumber: number;
   score: number;
+  docId: string;
 }
 
 @Injectable()
