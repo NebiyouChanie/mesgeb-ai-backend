@@ -182,7 +182,11 @@ export class DocumentService {
    * for documents the user can search but does not own.
    */
   async getByIdAccessible(docId: string, userId: string, role: string): Promise<DocumentEntity> {
-    const doc = await this.docRepo.findOne({ where: { id: docId } });
+    // Try by primary id first, then by weaviateDocId (for documents ingested
+    // via the legacy path where the Weaviate docId differs from the DB id).
+    const doc =
+      (await this.docRepo.findOne({ where: { id: docId } })) ??
+      (await this.docRepo.findOne({ where: { weaviateDocId: docId } }));
     if (!doc) throw new NotFoundException('Document not found');
 
     const isOwner = doc.userId === userId;
