@@ -97,6 +97,12 @@ export class ToolExecutionNode {
       `Tool execution done: ${toolMessages.length} result(s), ${sources.length} source(s), ${charts.length} chart(s)`,
     );
 
+    // Report to per-invocation collectors in AgentService (avoids cross-turn accumulation via MemorySaver)
+    const onSources = config?.configurable?.onSources as ((s: AnswerSource[]) => void) | undefined;
+    const onCharts = config?.configurable?.onCharts as ((c: ChartConfig[]) => void) | undefined;
+    if (onSources && sources.length > 0) onSources(sources);
+    if (onCharts && charts.length > 0) onCharts(charts);
+
     return {
       messages: toolMessages,
       sources,

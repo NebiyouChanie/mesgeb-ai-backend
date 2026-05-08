@@ -10,7 +10,7 @@ import { ConversationSummarizerService } from '../chat/conversation-summarizer.s
 import { LangfuseService, LangfuseTrace } from '../shared/langfuse/langfuse.service';
 import type { AuthInfo } from '../auth/auth.types';
 import { AgentGraphBuilder } from './graph/graph';
-import { AgentState, AnswerSource, AgentConfigurable } from './graph/state';
+import { AgentState, AnswerSource, ChartConfig, AgentConfigurable } from './graph/state';
 
 export interface ChatResult {
   answer: string;
@@ -40,11 +40,19 @@ export class AgentService {
     const allowedFileIds = await this.documentService.getAccessibleFileIds(auth.role);
 
     const historyMessages = await this.summarizer.prepareHistory(resolvedSessionId);
+
+    // Collect sources/charts for this turn only — finalState.sources accumulates
+    // across the entire session via MemorySaver, so we use callbacks instead.
+    const sourcesThisTurn: AnswerSource[] = [];
+    const chartsThisTurn: ChartConfig[] = [];
+
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const configurable: AgentConfigurable & Record<string, any> = {
       thread_id: resolvedSessionId,
       allowedFileIds,
       docId,
+      onSources: (s: AnswerSource[]) => sourcesThisTurn.push(...s),
+      onCharts: (c: ChartConfig[]) => chartsThisTurn.push(...c),
     };
 
     const finalState: AgentState = await this.graphBuilder.getGraph().invoke(
@@ -58,13 +66,13 @@ export class AgentService {
     if (isNewSession) {
       await this.historyService.setSessionTitle(resolvedSessionId, question.slice(0, 60));
     }
-    await this.historyService.saveMessage(resolvedSessionId, 'ai', answer, finalState.sources);
+    await this.historyService.saveMessage(resolvedSessionId, 'ai', answer, sourcesThisTurn);
 
-    this.logger.log(`Answer generated. Sources: ${finalState.sources.length}`);
+    this.logger.log(`Answer generated. Sources: ${sourcesThisTurn.length}`);
 
     return {
       answer,
-      sources: finalState.sources,
+      sources: sourcesThisTurn,
       sessionId: resolvedSessionId,
     };
   }
@@ -113,6 +121,11 @@ export class AgentService {
         subject.next({ data: JSON.stringify({ type: 'delta', content: token }) });
       };
 
+      // Collect sources/charts for this turn only — finalState.sources accumulates
+      // across the entire session via MemorySaver, so we use callbacks instead.
+      const sourcesThisTurn: AnswerSource[] = [];
+      const chartsThisTurn: ChartConfig[] = [];
+
       // AgentConfigurable + writer — generalist node reads writer from configurable
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const configurable: AgentConfigurable & Record<string, any> = {
@@ -120,6 +133,8 @@ export class AgentService {
         allowedFileIds,
         docId,
         writer,
+        onSources: (s: AnswerSource[]) => sourcesThisTurn.push(...s),
+        onCharts: (c: ChartConfig[]) => chartsThisTurn.push(...c),
       };
 
       const finalState: AgentState = await this.graphBuilder.getGraph().invoke(
@@ -127,14 +142,14 @@ export class AgentService {
         { configurable, recursionLimit: 25 },
       );
 
-      subject.next({ data: JSON.stringify({ type: 'sources', data: finalState.sources }) });
-      if (finalState.charts.length > 0) {
-        subject.next({ data: JSON.stringify({ type: 'charts', data: finalState.charts }) });
+      subject.next({ data: JSON.stringify({ type: 'sources', data: sourcesThisTurn }) });
+      if (chartsThisTurn.length > 0) {
+        subject.next({ data: JSON.stringify({ type: 'charts', data: chartsThisTurn }) });
       }
       subject.next({ data: JSON.stringify({ type: 'end' }) });
 
       await this.historyService.saveMessage(sessionId, 'human', question);
-      await this.historyService.saveMessage(sessionId, 'ai', fullAnswer, finalState.sources, trace?.id);
+      await this.historyService.saveMessage(sessionId, 'ai', fullAnswer, sourcesThisTurn, trace?.id);
       if (isNewSession) {
         await this.historyService.setSessionTitle(sessionId, question.slice(0, 60));
       }
