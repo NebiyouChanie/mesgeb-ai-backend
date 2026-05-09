@@ -14,6 +14,15 @@ import { Annotation } from '@langchain/langgraph';
  * Request-scoped values that nodes need (allowedFileIds, docId) are NOT stored
  * here — they are passed via LangGraph's `configurable` field so they stay out
  * of the conversation state.
+ * 
+ * Values like allowedFileIds and docId are temporary
+ * execution context, not conversational memory, so we 
+ * pass them separately through LangGraph config instead 
+ * of storing them in the graph state.
+ * 
+ * 
+ * The reducer for finalAnswer / citedChunkIds / answerComplete is 
+ * last-write-wins, not append: only the final_answer tool sets them, exactly once per turn.
  */
 export const AgentStateAnnotation = Annotation.Root({
   messages: Annotation<BaseMessage[]>({
@@ -28,6 +37,22 @@ export const AgentStateAnnotation = Annotation.Root({
     reducer: (x, y) => x.concat(y),
     default: () => [],
   }),
+  finalAnswer: Annotation<string>({
+    reducer: (_, y) => y,
+    default: () => '',
+  }),
+  citedChunkIds: Annotation<string[]>({
+    reducer: (_, y) => y,
+    default: () => [],
+  }),
+  answerComplete: Annotation<boolean>({
+    reducer: (_, y) => y,
+    default: () => false,
+  }),
+  unverified: Annotation<boolean>({
+    reducer: (_, y) => y,
+    default: () => false,
+  }),
 });
 
 export type AgentState = typeof AgentStateAnnotation.State;
@@ -35,12 +60,19 @@ export type AgentState = typeof AgentStateAnnotation.State;
 /**
  * A document chunk reference returned to the client alongside the answer.
  * Extracted from search_documents tool results and accumulated in state.sources.
+ *
+ * `documentId` is the parent document id used by the UI's CitationPanel
+ * to load the actual PDF/image/docx — without it the chip falls back to a
+ * tiny popover instead of opening the side drawer.
  */
 export interface AnswerSource {
+  chunkId: string;
+  documentId: string;
   filename: string;
   pageNumber: number;
   excerpt: string;
-  documentId: string;
+  vectorScore?: number;       // NEW — Weaviate hybrid score (always present after retrieval)
+  rerankScore?: number;       // NEW — Cohere relevance score (only present when reranker ran)
 }
 
 export interface ChartDataset {
@@ -67,6 +99,17 @@ export interface ChartConfig {
 }
 
 /**
+ * It is an in-memory structure for one user question / one graph run that
+ * records every document chunk that retrieval tools exposed this turn, keyed by stable chunk id (chunkId):
+ */
+export interface TurnRegistry {
+  /** chunkId → registered source (canonical entry per chunk in this turn) */
+  byId: Map<string, AnswerSource>;
+  /** Insertion-ordered list of chunk ids (for stable numbering and ordering) */
+  order: string[];
+}
+
+/**
  * Request-scoped values passed through LangGraph's configurable field.
  * Every node and tool handler can read these without them being part of state.
  */
@@ -75,4 +118,56 @@ export interface AgentConfigurable {
   allowedFileIds: string[];
   /** Optional: scope search to a specific document */
   docId?: string;
+  registry: TurnRegistry;
 }
+
+
+/**
+ * When the model calls final_answer with citations: chunkId[], the server only accepts ids that exist in registry.byId. Anything else is dropped as hallucinated; if nothing survives, unverified
+*/
+
+export function createTurnRegistry(): TurnRegistry {
+  return { byId: new Map(), order: [] };
+}
+
+/**
+ * Adds chunks to the registry, deduping by chunkId and keeping the highest
+ * rerankScore seen for each chunk. Returns the canonical AnswerSource for
+ * each input (so tools can render `[Source N]` consistently across calls).
+ */
+export function registerChunks(
+  registry: TurnRegistry,
+  chunks: AnswerSource[],
+): AnswerSource[] {
+  return chunks.map((c) => {
+    const existing = registry.byId.get(c.chunkId);
+    if (existing) {
+      if ((c.rerankScore ?? 0) > (existing.rerankScore ?? 0)) {
+        existing.rerankScore = c.rerankScore;
+        existing.excerpt = c.excerpt;
+      }
+      return existing;
+    }
+    registry.byId.set(c.chunkId, c);
+    registry.order.push(c.chunkId);
+    return c;
+  });
+}
+
+/** 1-based source number for a chunkId in the current registry. 
+ * 
+ * Without a shared list, “Source 1” from the first call could collide with “Source 1” from the second call.
+ * order is the global sequence: the first new chunk id registered becomes Source 1, the next new id Source 2, and so on, no matter which tool call produced them.
+*/
+
+export function sourceNumber(registry: TurnRegistry, chunkId: string): number {
+  return registry.order.indexOf(chunkId) + 1;
+}
+
+
+/**
+ * Why keep the better score and refresh excerpt?
+Scores — Later retrieval might be more on-query (higher rerank) than an earlier hit; keeping the stronger signal matches “most relevant representation this turn.”
+Excerpt — The snippet shown with the source often comes from the hit text; a better-scoring hit may have a more useful excerpt for the same chunk.
+
+ */

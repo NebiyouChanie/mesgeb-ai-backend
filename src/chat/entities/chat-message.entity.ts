@@ -20,6 +20,9 @@ export class ChatMessageEntity {
   @Column({ nullable: true })
   langfuseTraceId: string;   // Langfuse trace ID for Phase 18 rating linkage
 
+  @Column({ default: false })
+  unverified: boolean;
+
   @CreateDateColumn()
   createdAt: Date;
 }

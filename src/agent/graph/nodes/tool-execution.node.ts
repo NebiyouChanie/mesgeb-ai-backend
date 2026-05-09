@@ -19,7 +19,28 @@ import {
   PlotChartTool,
   PlotChartInput,
 } from '../tools/plot-chart.tool';
+import {
+  FinalAnswerTool,
+  FinalAnswerInput,
+} from '../tools/final-answer.tool';
 import { AgentState, AnswerSource, ChartConfig } from '../state';
+
+/**
+ * Internal shape of a single dispatched tool result. Most tools return a
+ * ToolMessage + sources/charts; final_answer additionally signals that the
+ * graph should terminate, plus the validated cited chunkIds and the
+ * unverified flag.
+ */
+interface DispatchResult {
+  toolMessage: ToolMessage;
+  sources: AnswerSource[];
+  charts?: ChartConfig[];
+  /** Set only when this tool call was final_answer. */
+  isFinal?: boolean;
+  finalAnswer?: string;
+  citedChunkIds?: string[];
+  unverified?: boolean;
+}
 
 @Injectable()
 export class ToolExecutionNode {
@@ -30,6 +51,7 @@ export class ToolExecutionNode {
     private readonly generateReportTool: GenerateReportTool,
     private readonly findDocumentTool: FindDocumentTool,
     private readonly plotChartTool: PlotChartTool,
+    private readonly finalAnswerTool: FinalAnswerTool,
   ) {}
 
   /**
@@ -71,14 +93,32 @@ export class ToolExecutionNode {
     const sources: AnswerSource[] = [];
     const charts: ChartConfig[] = [];
 
+    // final_answer is a terminal call. We collect its outcome here and lift
+    // the relevant fields onto the returned partial state so the router can
+    // end the graph (see graph.ts router checking `answerComplete`).
+    let finalAnswer: string | undefined;
+    let citedChunkIds: string[] | undefined;
+    let unverified = false;
+    let answerComplete = false;
+
     for (let i = 0; i < settled.length; i++) {
       const result = settled[i];
       const toolCall = toolCalls[i];
 
       if (result.status === 'fulfilled') {
-        toolMessages.push(result.value.toolMessage);
-        sources.push(...result.value.sources);
-        charts.push(...(result.value.charts ?? []));
+        const r = result.value;
+        toolMessages.push(r.toolMessage);
+        sources.push(...r.sources);
+        charts.push(...(r.charts ?? []));
+
+        if (r.isFinal) {
+          // If the LLM somehow calls final_answer twice in one response, the
+          // last one wins — same as last-write-wins on graph state reducers.
+          finalAnswer = r.finalAnswer;
+          citedChunkIds = r.citedChunkIds;
+          unverified = r.unverified ?? false;
+          answerComplete = true;
+        }
       } else {
         // Handler threw — build an error ToolMessage so the LLM knows what happened
         this.logger.error(
@@ -94,10 +134,14 @@ export class ToolExecutionNode {
     }
 
     this.logger.debug(
-      `Tool execution done: ${toolMessages.length} result(s), ${sources.length} source(s), ${charts.length} chart(s)`,
+      `Tool execution done: ${toolMessages.length} result(s), ${sources.length} source(s), ${charts.length} chart(s)${
+        answerComplete ? `, final_answer=true, cited=${citedChunkIds?.length ?? 0}, unverified=${unverified}` : ''
+      }`,
     );
 
-    // Report to per-invocation collectors in AgentService (avoids cross-turn accumulation via MemorySaver)
+    // Per-invocation collectors in AgentService. Sources keep flowing here so
+    // AgentService still has a full retrieval set for the audit log; the
+    // user-facing source chips are built later from validated citedChunkIds.
     const onSources = config?.configurable?.onSources as ((s: AnswerSource[]) => void) | undefined;
     const onCharts = config?.configurable?.onCharts as ((c: ChartConfig[]) => void) | undefined;
     if (onSources && sources.length > 0) onSources(sources);
@@ -107,6 +151,12 @@ export class ToolExecutionNode {
       messages: toolMessages,
       sources,
       charts,
+      ...(answerComplete && {
+        finalAnswer,
+        citedChunkIds,
+        unverified,
+        answerComplete: true,
+      }),
     };
   }
 
@@ -122,7 +172,7 @@ export class ToolExecutionNode {
   private async dispatch(
     toolCall: ToolCall,
     config?: RunnableConfig,
-  ): Promise<{ toolMessage: ToolMessage; sources: AnswerSource[]; charts?: ChartConfig[] }> {
+  ): Promise<DispatchResult> {
     const { name, args, id } = toolCall;
     const toolCallId = id ?? '';
 
@@ -161,12 +211,29 @@ export class ToolExecutionNode {
         );
       }
 
+      case 'final_answer': {
+        const r = this.finalAnswerTool.handle(
+          args as FinalAnswerInput,
+          toolCallId,
+          config ?? {},
+        );
+        return {
+          toolMessage: r.toolMessage,
+          sources: [],
+          charts: [],
+          isFinal: true,
+          finalAnswer: r.finalAnswer,
+          citedChunkIds: r.citedChunkIds,
+          unverified: r.unverified,
+        };
+      }
+
       default: {
         this.logger.warn(`Unknown tool called by LLM: "${name}"`);
         return {
           toolMessage: new ToolMessage({
             tool_call_id: toolCallId,
-            content: `Unknown tool "${name}". Available tools: search_documents, generate_report, find_document, plot_chart.`,
+            content: `Unknown tool "${name}". Available tools: search_documents, generate_report, find_document, plot_chart, final_answer.`,
           }),
           sources: [],
           charts: [],

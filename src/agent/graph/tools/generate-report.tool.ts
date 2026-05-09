@@ -115,6 +115,7 @@ export class GenerateReportTool {
           // Section-level docId takes priority, then request-level docId
           section.docId ?? requestDocId,
           allowedFileIds,
+          config,
         ),
       ),
     );

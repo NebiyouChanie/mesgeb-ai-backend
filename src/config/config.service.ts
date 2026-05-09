@@ -129,6 +129,25 @@ export class AppConfigService {
     return process.env.COHERE_RERANK_MODEL ?? 'rerank-multilingual-v3.0';
   }
 
+  /**
+   * Minimum Cohere relevance score for a chunk to survive the rerank gate.
+   * Replaces the old hard-coded `THRESHOLD = 0.3` inside RerankerService.
+   * `rerankScore` is comparable across queries, so a tuned global value is viable.
+   */
+  get rerankerMinScore(): number {
+    return parseFloat(process.env.RERANKER_MIN_SCORE ?? '0.5');
+  }
+
+  /** How many parent chunks to retrieve from Weaviate before reranking. */
+  get topKCandidates(): number {
+    return parseInt(process.env.TOP_K_CANDIDATES ?? '20', 10);
+  }
+
+  /** Hard cap on the number of chunks shown to the LLM per tool call. */
+  get topNToLLM(): number {
+    return parseInt(process.env.TOP_N_TO_LLM ?? '8', 10);
+  }
+
   // ─── Langfuse ──────────────────────────────────────────────────────────────
   get langfuse() {
     return {

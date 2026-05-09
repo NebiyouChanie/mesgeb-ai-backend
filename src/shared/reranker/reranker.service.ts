@@ -22,8 +22,11 @@ export class RerankerService {
 
   async rerank(question: string, chunks: RetrievedChunk[]): Promise<RetrievedChunk[]> {
     if (!this.config.cohereEnabled || !this.config.cohereApiKey || chunks.length === 0) {
+      // Log a warning: without reranking the quality gate is unreliable (degraded mode).
+      this.logger.warn('Reranker skipped (Cohere disabled) — results are not quality-gated');
       return chunks;
     }
+    
 
     const cohere = new CohereClient({ token: this.config.cohereApiKey });
 
@@ -31,19 +34,21 @@ export class RerankerService {
       model:     this.config.cohereRerankModel,
       query:     question,
       documents: chunks.map((c) => c.content),
-      topN:      chunks.length,
+      topN:      chunks.length, // rank all; apply threshold ourselves below
     });
 
     const reranked = response.results.map((r) => ({
       ...chunks[r.index],
-      score: r.relevanceScore,
+      score: r.relevanceScore, // caller sets this as rerankScore on AnswerSource
     }));
 
-    this.logger.debug(`Reranked ${chunks.length} chunks with Cohere`);
+    const threshold = this.config.rerankerMinScore;
+    const filtered  = reranked.filter((c) => c.score >= threshold);
 
-    const THRESHOLD = 0.3;
-    const filtered = reranked.filter((c) => c.score >= THRESHOLD);
+    this.logger.debug(
+      `Rerank: ${chunks.length} candidates → ${filtered.length} above threshold ${threshold}`,
+    );
 
-    return filtered.length > 0 ? filtered : reranked.slice(0, 1);
+    return filtered;  // may be empty — caller handles the no-results path
   }
 }

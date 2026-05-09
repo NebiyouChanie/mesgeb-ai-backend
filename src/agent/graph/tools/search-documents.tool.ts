@@ -8,7 +8,7 @@ import { AppConfigService } from '../../../config/config.service';
 import { EmbeddingService } from '../../../shared/llm/embedding.service';
 import { RerankerService, RetrievedChunk } from '../../../shared/reranker/reranker.service';
 import { WeaviateService } from '../../../vectorstore/weaviate.service';
-import { AnswerSource, AgentConfigurable } from '../state';
+import { AnswerSource, AgentConfigurable, TurnRegistry, sourceNumber, registerChunks } from '../state';
 
 // ─── Result type ──────────────────────────────────────────────────────────────
 
@@ -17,6 +17,22 @@ export interface SearchDocumentsHandlerResult {
   toolMessage: ToolMessage;
   /** Source references to append to graph state sources */
   sources: AnswerSource[];
+}
+
+/**
+ * Internal working shape carried through the retrieve → rerank → format
+ * pipeline. We deliberately keep `chunkId`, `vectorScore` and `rerankScore`
+ * on every chunk so they survive reranking and can be copied verbatim into
+ * the AnswerSource and into the formatted prompt.
+ */
+interface WorkChunk {
+  chunkId: string;
+  content: string;
+  filename: string;
+  pageNumber: number;
+  docId: string;
+  vectorScore: number;
+  rerankScore?: number;
 }
 
 // ─── Tool input schema ────────────────────────────────────────────────────────
@@ -93,7 +109,7 @@ export class SearchDocumentsTool {
     );
 
     try {
-      const { text, sources } = await this.searchRaw(input.query, docId, allowedFileIds);
+      const { text, sources } = await this.searchRaw(input.query, docId, allowedFileIds, config);
 
       if (!text) {
         return {
@@ -134,6 +150,7 @@ export class SearchDocumentsTool {
     query: string,
     docId: string | undefined,
     allowedFileIds: string[],
+    config: RunnableConfig,
   ): Promise<{ text: string; sources: AnswerSource[] }> {
     // 1. Embed the query
     const queryVector = await this.embeddingService.embedText(query);
@@ -158,36 +175,91 @@ export class SearchDocumentsTool {
       return { text: '', sources: [] };
     }
 
-    // 4. Rerank with Cohere if enabled
-    let finalChunks: { content: string; filename: string; pageNumber: number; docId: string }[] =
-      filtered.map((r) => r.chunk);
+    // 4. Build the working set with stable chunkId + vectorScore preserved.
+    let finalChunks: WorkChunk[] = filtered.map((r) => ({
+      chunkId:     r.chunk.id,
+      content:     r.chunk.content,
+      filename:    r.chunk.filename,
+      pageNumber:  r.chunk.pageNumber,
+      docId:       r.chunk.docId,
+      vectorScore: r.score,
+    }));
 
-    if (this.config.cohereEnabled && filtered.length > 1) {
-      const chunksToRerank: RetrievedChunk[] = filtered.map((r) => ({
-        content:    r.chunk.content,
-        filename:   r.chunk.filename,
-        pageNumber: r.chunk.pageNumber,
-        score:      r.score,
-        docId:      r.chunk.docId,
+    // 5. Rerank with Cohere if enabled. We pass the WorkChunk through as a
+    // RetrievedChunk superset so chunkId / vectorScore travel with each
+    // candidate via object spread inside the reranker.
+    if (this.config.cohereEnabled && finalChunks.length > 0) {
+      type RerankPayload = RetrievedChunk & { chunkId: string; vectorScore: number };
+
+      const chunksToRerank: RerankPayload[] = finalChunks.map((c) => ({
+        chunkId:     c.chunkId,
+        content:     c.content,
+        filename:    c.filename,
+        pageNumber:  c.pageNumber,
+        docId:       c.docId,
+        score:       c.vectorScore,
+        vectorScore: c.vectorScore,
       }));
 
-      finalChunks = await this.rerankerService.rerank(query, chunksToRerank);
+      const reranked = (await this.rerankerService.rerank(
+        query,
+        chunksToRerank,
+      )) as RerankPayload[];
+
+      finalChunks = reranked.map((r) => ({
+        chunkId:     r.chunkId,
+        content:     r.content,
+        filename:    r.filename,
+        pageNumber:  r.pageNumber,
+        docId:       r.docId,
+        vectorScore: r.vectorScore,
+        rerankScore: r.score,
+      }));
 
       this.logger.debug(`searchRaw: reranked to ${finalChunks.length} chunks`);
     }
 
-    // 5. Build sources
+    // 5b. Cap the survivors to topNToLLM per call. The reranker has already
+    // ordered chunks by descending relevance (when enabled); when Cohere is
+    // disabled we fall back to vector-score order from Weaviate. Either way
+    // we keep the top N so the LLM does not get drowned in marginal context.
+    if (finalChunks.length > this.config.topNToLLM) {
+      this.logger.debug(
+        `searchRaw: capping ${finalChunks.length} -> ${this.config.topNToLLM} (topNToLLM)`,
+      );
+      finalChunks = finalChunks.slice(0, this.config.topNToLLM);
+    }
+
+    // 6. Build AnswerSource list for the registry / UI.
+    // documentId is critical here — the frontend's CitationPanel uses it to
+    // fetch the actual PDF/image. Without it, chip clicks fall back to a
+    // popover instead of opening the side drawer.
     const sources: AnswerSource[] = finalChunks.map((chunk) => ({
-      filename:   chunk.filename,
-      pageNumber: chunk.pageNumber,
-      documentId: chunk.docId,
-      excerpt:    this.extractBestExcerpt(chunk.content, query),
+      chunkId:     chunk.chunkId,
+      documentId:  chunk.docId,
+      filename:    chunk.filename,
+      pageNumber:  chunk.pageNumber,
+      excerpt:     this.extractBestExcerpt(chunk.content, query),
+      vectorScore: chunk.vectorScore,   // Weaviate hybrid score (always present)
+      rerankScore: chunk.rerankScore,   // Cohere relevance (only when reranker ran)
     }));
 
-    // 6. Format for LLM
-    const text = this.formatChunksForLlm(finalChunks, query);
+    // 7. Register against the turn-level registry and rebind to the canonical
+    // AnswerSource for each chunk (so duplicates retrieved by a later search
+    // or by another `generate_report` section keep the same `[Source N]`).
+    const registry = (config.configurable as AgentConfigurable | undefined)?.registry;
+    if (!registry) {
+      throw new Error(
+        'searchRaw: TurnRegistry missing on configurable. ' +
+          'AgentService must initialize `configurable.registry` before invoking the graph.',
+      );
+    }
+    const registered = registerChunks(registry, sources);
 
-    return { text, sources };
+    // 8. Format for LLM using the canonical [Source N] from the registry.
+    const text = this.formatChunksForLlm(finalChunks, query, registry);
+
+    return { text, sources: registered };
   }
 
   // ─── Private helpers ────────────────────────────────────────────────────────
@@ -232,16 +304,22 @@ export class SearchDocumentsTool {
   }
 
   private formatChunksForLlm(
-    chunks: { content: string; filename: string; pageNumber: number }[],
+    chunks: WorkChunk[],
     query: string,
+    registry: TurnRegistry,
   ): string {
     const context = chunks
-      .map(
-        (c, i) =>
-          `[Source ${i + 1}] From: ${c.filename}, Page ${c.pageNumber}\n${c.content}`,
-      )
+      .map((c) => {
+        const n = sourceNumber(registry, c.chunkId);
+        return [
+          `[Source ${n}]`,
+          `chunk_id: ${c.chunkId}`,
+          `From: ${c.filename}, Page ${c.pageNumber}`,
+          '',
+          c.content,
+        ].join('\n');
+      })
       .join('\n\n---\n\n');
-
     return `Search results for: "${query}"\n\n${context}`;
   }
 }

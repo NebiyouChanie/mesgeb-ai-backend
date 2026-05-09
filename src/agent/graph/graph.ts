@@ -69,11 +69,22 @@ export class AgentGraphBuilder implements OnModuleInit {
    * Routes to the next node after each generalist or tool execution turn.
    *
    * Logic:
-   * - Last message is AI with tool_calls  → tool_execution (LLM wants to call tools)
-   * - Last message is AI with no tool_calls → END         (LLM produced final answer)
-   * - Last message is a ToolMessage        → generalist   (tool results ready for LLM)
+   * - state.answerComplete is true          → END         (final_answer was just executed)
+   * - Last message is AI with tool_calls    → tool_execution (LLM wants to call tools)
+   * - Last message is AI with no tool_calls → END         (LLM produced plain-text answer; legacy path)
+   * - Last message is a ToolMessage         → generalist   (tool results ready for LLM)
    */
   private router(state: AgentState): typeof NODE_GENERALIST | typeof NODE_TOOL_EXECUTION | typeof END {
+    // PRIORITY 1: final_answer was executed in the previous tool execution pass.
+    // Even if the LLM called another tool alongside final_answer (a stray
+    // search_documents in the same response), we still terminate — the
+    // structured answer + validated citations have already been captured on
+    // graph state and going back to the generalist would just produce an
+    // unwanted second answer.
+    if (state.answerComplete) {
+      return END;
+    }
+
     const lastMessage = state.messages[state.messages.length - 1];
 
     if (

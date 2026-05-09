@@ -10,7 +10,13 @@ import { ConversationSummarizerService } from '../chat/conversation-summarizer.s
 import { LangfuseService, LangfuseTrace } from '../shared/langfuse/langfuse.service';
 import type { AuthInfo } from '../auth/auth.types';
 import { AgentGraphBuilder } from './graph/graph';
-import { AgentState, AnswerSource, ChartConfig, AgentConfigurable } from './graph/state';
+import {
+  AgentState,
+  AnswerSource,
+  ChartConfig,
+  AgentConfigurable,
+  createTurnRegistry,
+} from './graph/state';
 
 export interface ChatResult {
   answer: string;
@@ -43,14 +49,23 @@ export class AgentService {
 
     // Collect sources/charts for this turn only — finalState.sources accumulates
     // across the entire session via MemorySaver, so we use callbacks instead.
+    // sourcesThisTurn is the FULL retrieval set for this turn (used for the
+    // audit log); the user-facing source list is built later from validated
+    // citedChunkIds + the registry.
     const sourcesThisTurn: AnswerSource[] = [];
     const chartsThisTurn: ChartConfig[] = [];
+
+    // Per-turn citation registry — see CITATION_IMPLEMENTATION_PLAN §3.3.
+    // Lives in `configurable` (request-scoped, not checkpointed) so it doesn't
+    // leak across turns and isn't persisted by the checkpointer.
+    const registry = createTurnRegistry();
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const configurable: AgentConfigurable & Record<string, any> = {
       thread_id: resolvedSessionId,
       allowedFileIds,
       docId,
+      registry,
       onSources: (s: AnswerSource[]) => sourcesThisTurn.push(...s),
       onCharts: (c: ChartConfig[]) => chartsThisTurn.push(...c),
     };
@@ -60,19 +75,32 @@ export class AgentService {
       { configurable, recursionLimit: 25 },
     );
 
-    const answer = this.extractAnswer(finalState.messages);
+    const { answer, citedSources, unverified } = this.buildResponse(
+      finalState,
+      registry,
+      sourcesThisTurn,
+    );
 
     await this.historyService.saveMessage(resolvedSessionId, 'human', question);
     if (isNewSession) {
       await this.historyService.setSessionTitle(resolvedSessionId, question.slice(0, 60));
     }
-    await this.historyService.saveMessage(resolvedSessionId, 'ai', answer, sourcesThisTurn);
+    await this.historyService.saveMessage(
+      resolvedSessionId,
+      'ai',
+      answer,
+      citedSources,
+      undefined,
+      { unverified },
+    );
 
-    this.logger.log(`Answer generated. Sources: ${sourcesThisTurn.length}`);
+    this.logger.log(
+      `Answer generated. Cited sources: ${citedSources.length} (unverified=${unverified}, retrieved=${sourcesThisTurn.length})`,
+    );
 
     return {
       answer,
-      sources: sourcesThisTurn,
+      sources: citedSources,
       sessionId: resolvedSessionId,
     };
   }
@@ -115,16 +143,23 @@ export class AgentService {
       const allowedFileIds = await this.documentService.getAccessibleFileIds(auth.role);
       const historyMessages = await this.summarizer.prepareHistory(sessionId);
 
-      let fullAnswer = '';
+      // We accumulate the streamed answer locally as a fallback for legacy
+      // paths where `final_answer` was not called. When `final_answer` IS
+      // called, finalState.finalAnswer is the authoritative answer text and
+      // `streamedAnswer` should equal it.
+      let streamedAnswer = '';
       const writer = (token: string) => {
-        fullAnswer += token;
+        streamedAnswer += token;
         subject.next({ data: JSON.stringify({ type: 'delta', content: token }) });
       };
 
-      // Collect sources/charts for this turn only — finalState.sources accumulates
-      // across the entire session via MemorySaver, so we use callbacks instead.
+      // sourcesThisTurn = full retrieval set for the audit log.
+      // citedSources (built after invoke) = validated subset shown to the user.
       const sourcesThisTurn: AnswerSource[] = [];
       const chartsThisTurn: ChartConfig[] = [];
+
+      // Fresh per-turn citation registry — see CITATION_IMPLEMENTATION_PLAN §3.3.
+      const registry = createTurnRegistry();
 
       // AgentConfigurable + writer — generalist node reads writer from configurable
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -132,6 +167,7 @@ export class AgentService {
         thread_id: sessionId,
         allowedFileIds,
         docId,
+        registry,
         writer,
         onSources: (s: AnswerSource[]) => sourcesThisTurn.push(...s),
         onCharts: (c: ChartConfig[]) => chartsThisTurn.push(...c),
@@ -142,17 +178,37 @@ export class AgentService {
         { configurable, recursionLimit: 25 },
       );
 
-      subject.next({ data: JSON.stringify({ type: 'sources', data: sourcesThisTurn }) });
+      const { answer, citedSources, unverified } = this.buildResponse(
+        finalState,
+        registry,
+        sourcesThisTurn,
+        streamedAnswer,
+      );
+
+      subject.next({
+        data: JSON.stringify({ type: 'sources', data: citedSources, unverified }),
+      });
       if (chartsThisTurn.length > 0) {
         subject.next({ data: JSON.stringify({ type: 'charts', data: chartsThisTurn }) });
       }
       subject.next({ data: JSON.stringify({ type: 'end' }) });
 
       await this.historyService.saveMessage(sessionId, 'human', question);
-      await this.historyService.saveMessage(sessionId, 'ai', fullAnswer, sourcesThisTurn, trace?.id);
+      await this.historyService.saveMessage(
+        sessionId,
+        'ai',
+        answer,
+        citedSources,
+        trace?.id,
+        { unverified },
+      );
       if (isNewSession) {
         await this.historyService.setSessionTitle(sessionId, question.slice(0, 60));
       }
+
+      this.logger.log(
+        `Stream complete. Cited sources: ${citedSources.length} (unverified=${unverified}, retrieved=${sourcesThisTurn.length})`,
+      );
     } catch (error) {
       subject.next({ data: JSON.stringify({ type: 'error', message: (error as Error).message }) });
     } finally {
@@ -163,8 +219,62 @@ export class AgentService {
   }
 
   /**
+   * Builds the user-facing response from the final graph state.
+   *
+   * Three cases:
+   *
+   * 1. `final_answer` was called and registered some valid citations:
+   *    answer = finalState.finalAnswer, citedSources = registry-resolved chunks
+   *    in cite-order, unverified = false.
+   *
+   * 2. `final_answer` was called but every citation was invalid (model
+   *    hallucinated all chunk_ids), or the model passed an empty citations
+   *    array: same as above but citedSources is empty and unverified = true.
+   *
+   * 3. `final_answer` was NOT called (legacy/error path): answer falls back
+   *    to the last AIMessage text (or the streamed answer for SSE), and
+   *    citedSources is empty so unverified = true.
+   *
+   * `streamedAnswer` is only relevant for case 3 in the streaming code path —
+   * the synchronous `chat()` path passes undefined.
+   */
+  private buildResponse(
+    finalState: AgentState,
+    registry: ReturnType<typeof createTurnRegistry>,
+    retrievedThisTurn: AnswerSource[],
+    streamedAnswer?: string,
+  ): { answer: string; citedSources: AnswerSource[]; unverified: boolean } {
+    const citedChunkIds = finalState.citedChunkIds ?? [];
+    const citedSources: AnswerSource[] = citedChunkIds
+      .map((id) => registry.byId.get(id))
+      .filter((s): s is AnswerSource => !!s);
+
+    // Authoritative answer: prefer the validated final_answer.answer when set.
+    // Fall back to streamed text (SSE legacy path), then to the last AIMessage.
+    const answer =
+      finalState.finalAnswer ||
+      (streamedAnswer && streamedAnswer.length > 0
+        ? streamedAnswer
+        : this.extractAnswer(finalState.messages));
+
+    // unverified is true when:
+    // - the FinalAnswerTool flagged it (all citations were unknown, or empty), OR
+    // - final_answer was never called at all (citedSources empty + state default).
+    // Either way the contract is: no chips on screen unless we can vouch for them.
+    const unverified = (finalState.unverified ?? false) || citedSources.length === 0;
+
+    if (unverified && retrievedThisTurn.length > 0 && citedSources.length === 0) {
+      this.logger.warn(
+        `Answer flagged unverified despite ${retrievedThisTurn.length} retrieved chunk(s) — model failed to cite via final_answer`,
+      );
+    }
+
+    return { answer, citedSources, unverified };
+  }
+
+  /**
    * Extracts the text content from the last AIMessage in the graph's final messages.
-   * Falls back to empty string if no AI message is present (error paths).
+   * Used as a fallback for the legacy path where the LLM did not call final_answer.
    */
   private extractAnswer(messages: BaseMessage[]): string {
     const lastAI = [...messages].reverse().find((m): m is AIMessage => m instanceof AIMessage);

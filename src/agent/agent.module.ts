@@ -8,6 +8,7 @@ import { SearchDocumentsTool } from './graph/tools/search-documents.tool';
 import { GenerateReportTool } from './graph/tools/generate-report.tool';
 import { FindDocumentTool } from './graph/tools/find-document.tool';
 import { PlotChartTool } from './graph/tools/plot-chart.tool';
+import { FinalAnswerTool } from './graph/tools/final-answer.tool';
 import { SharedModule } from '../shared/shared.module';
 import { VectorstoreModule } from '../vectorstore/vectorstore.module';
 import { DocumentsModule } from '../documents/documents.module';
@@ -25,6 +26,7 @@ import { ChatModule } from '../chat/chat.module';
     GenerateReportTool,
     FindDocumentTool,
     PlotChartTool,
+    FinalAnswerTool,
   ],
   exports: [AgentService],
 })

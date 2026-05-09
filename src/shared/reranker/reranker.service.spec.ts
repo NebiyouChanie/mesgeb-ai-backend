@@ -1,7 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { RerankerService } from './reranker.service';
+import { RerankerService, RetrievedChunk } from './reranker.service';
 import { AppConfigService } from '../../config/config.service';
-import { RetrievedChunk } from '../../agent/graph/state';
 
 // Mock the entire cohere-ai module so no real HTTP calls are made
 jest.mock('cohere-ai', () => ({
@@ -17,12 +16,14 @@ const makeChunk = (content: string, score = 0.9): RetrievedChunk => ({
   filename: 'test.pdf',
   pageNumber: 1,
   score,
+  docId: 'doc-1',
 });
 
 const makeConfig = (overrides: Partial<AppConfigService> = {}): Partial<AppConfigService> => ({
   cohereEnabled:     true,
   cohereApiKey:      'test-api-key',
   cohereRerankModel: 'rerank-multilingual-v3.0',
+  rerankerMinScore:  0.3,
   ...overrides,
 });
 
@@ -142,7 +143,10 @@ describe('RerankerService', () => {
     expect(result.map((c) => c.content)).toEqual(['A', 'B']);
   });
 
-  it('keeps at least 1 chunk even when all scores are below threshold', async () => {
+  it('returns an empty array when every score is below threshold', async () => {
+    // Per CITATION_IMPLEMENTATION_PLAN §4.2 the old `slice(0, 1)` fallback
+    // was removed: an empty result is the correct signal that the corpus
+    // has no good answer for the query.
     const chunks = [makeChunk('A'), makeChunk('B')];
     mockRerank.mockResolvedValue({
       results: [
@@ -153,14 +157,13 @@ describe('RerankerService', () => {
 
     const result = await service.rerank('question', chunks);
 
-    expect(result).toHaveLength(1);
-    expect(result[0].content).toBe('A');
+    expect(result).toHaveLength(0);
   });
 
   it('preserves all chunk metadata (filename, pageNumber) after reranking', async () => {
     const chunks: RetrievedChunk[] = [
-      { content: 'first', filename: 'doc1.pdf', pageNumber: 3, score: 0.8 },
-      { content: 'second', filename: 'doc2.pdf', pageNumber: 7, score: 0.6 },
+      { content: 'first',  filename: 'doc1.pdf', pageNumber: 3, score: 0.8, docId: 'doc-1' },
+      { content: 'second', filename: 'doc2.pdf', pageNumber: 7, score: 0.6, docId: 'doc-2' },
     ];
     mockRerank.mockResolvedValue({
       results: [
