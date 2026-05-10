@@ -109,13 +109,17 @@ export class AgentService {
     const resolvedSessionId = await this.historyService.getOrCreateSession(sessionId, auth);
     const isNewSession = (await this.historyService.countMessages(resolvedSessionId)) === 0;
 
+    if (isNewSession) {
+      await this.historyService.setSessionTitle(resolvedSessionId, question.slice(0, 60));
+    }
+
     const subject = new Subject<MessageEvent>();
     this.streams.set(resolvedSessionId, subject);
 
     const trace = this.langfuseService.createTrace(resolvedSessionId, question, auth.userId);
 
     // Fire and forget — SSE stream is open while this runs in background
-    this.runGeneration(question, auth, resolvedSessionId, docId, subject, isNewSession, trace);
+    this.runGeneration(question, auth, resolvedSessionId, docId, subject, trace);
 
     return resolvedSessionId;
   }
@@ -134,7 +138,6 @@ export class AgentService {
     sessionId: string,
     docId: string | undefined,
     subject: Subject<MessageEvent>,
-    isNewSession: boolean,
     trace?: LangfuseTrace,
   ): Promise<void> {
     try {
@@ -202,9 +205,6 @@ export class AgentService {
         trace?.id,
         { unverified },
       );
-      if (isNewSession) {
-        await this.historyService.setSessionTitle(sessionId, question.slice(0, 60));
-      }
 
       this.logger.log(
         `Stream complete. Cited sources: ${citedSources.length} (unverified=${unverified}, retrieved=${sourcesThisTurn.length})`,

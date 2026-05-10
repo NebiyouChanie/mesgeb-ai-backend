@@ -72,8 +72,9 @@ export class ChatHistoryService {
     return this.messages.count({ where: { sessionId } });
   }
 
-  async listSessions(userId: string): Promise<ChatSessionEntity[]> {
+  async listSessions(userId: string): Promise<Pick<ChatSessionEntity, 'id' | 'title' | 'createdAt'>[]> {
     return this.sessions.find({
+      select: ['id', 'title', 'createdAt'],
       where: { userId },
       order: { createdAt: 'DESC' },
     });

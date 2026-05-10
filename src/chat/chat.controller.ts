@@ -40,9 +40,7 @@ export class ChatController {
     @Body('title') title: string,
     @GetAuth() auth: AuthInfo,
   ) {
-    const session = await this.historyService.listSessions(auth.userId)
-      .then((sessions) => sessions.find((s) => s.id === sessionId));
-    if (!session) throw new NotFoundException('Session not found');
+    await this.historyService.assertSessionOwned(sessionId, auth.userId);
     await this.historyService.setSessionTitle(sessionId, title);
     return { id: sessionId, title };
   }
