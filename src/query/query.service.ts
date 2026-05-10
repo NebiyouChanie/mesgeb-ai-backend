@@ -149,14 +149,25 @@ export class QueryService {
   ): Promise<DocumentSearchResult[]> {
     const whereFilter = this.buildAccessFilter(auth, filters);
     if (q) {
-      const hits = await this.weaviate.searchDocumentMetadataByBm25(
-        q,
-        whereFilter,
-        FETCH_LIMIT,
-      );
-      // Do not apply MIN_SCORE here: raw BM25F scores are on a different scale than hybrid
-      // (and missing scores would drop every row). Rely on BM25 ranking + FETCH_LIMIT.
-      return hits.map((h) => this.mapHit(h));
+      // Run BM25 keyword search and a docName glob-match in parallel.
+      // BM25 tokenization can miss file names with special chars (dots, underscores,
+      // non-ASCII), so the Like search acts as a reliable file-name fallback.
+      const [bm25Hits, nameHits] = await Promise.all([
+        this.weaviate.searchDocumentMetadataByBm25(q, whereFilter, FETCH_LIMIT),
+        this.weaviate.searchDocumentMetadataByDocName(q, whereFilter, FETCH_LIMIT).catch(() => [] as Record<string, unknown>[]),
+      ]);
+      // Merge: BM25 results first (they have relevance scores), then any extra
+      // name-matched documents that BM25 didn't return.
+      const seen = new Set<string>();
+      const merged: Record<string, unknown>[] = [];
+      for (const h of [...bm25Hits, ...nameHits]) {
+        const id = h.docId as string;
+        if (id && !seen.has(id)) {
+          seen.add(id);
+          merged.push(h);
+        }
+      }
+      return merged.map((h) => this.mapHit(h));
     }
     const hits = await this.weaviate.fetchAllDocumentMetadata(whereFilter, FETCH_LIMIT);
     return hits.map((h) => this.mapHit(h));

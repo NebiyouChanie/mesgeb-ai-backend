@@ -207,6 +207,31 @@ export class WeaviateService implements OnModuleInit {
     return hits;
   }
 
+  /**
+   * Glob/Like search on `docName` — catches file name matches that BM25 tokenization misses
+   * (e.g. names with underscores, dots, or non-ASCII characters).
+   */
+  async searchDocumentMetadataByDocName(
+    q: string,
+    where: object | undefined,
+    limit: number,
+  ): Promise<Record<string, unknown>[]> {
+    const nameFilter = { path: ['docName'], operator: 'Like' as const, valueText: `*${q}*` };
+    const combinedWhere = where
+      ? { operator: 'And' as const, operands: [where, nameFilter] }
+      : nameFilter;
+    let query = this.client.graphql
+      .get()
+      .withClassName(DOCUMENTS_COLLECTION)
+      .withLimit(limit)
+      .withFields(this.docSearchFields)
+      .withWhere(combinedWhere);
+    const result = await query.do();
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const hits: any[] = result?.data?.Get?.[DOCUMENTS_COLLECTION] ?? [];
+    return hits;
+  }
+
   async searchDocumentMetadataByHybrid(
     q: string,
     vector: number[] | undefined,
