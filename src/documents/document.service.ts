@@ -234,15 +234,29 @@ export class DocumentService {
   }
 
   async deleteFolder(folderId: string, userId: string): Promise<void> {
-    const folder = await this.getFolderById(folderId, userId);
-    const [subfolders, documents] = await Promise.all([
-      this.folderRepo.count({ where: { userId, parentId: folder.id } }),
-      this.docRepo.count({ where: { userId, folderId: folder.id } }),
+    await this.getFolderById(folderId, userId);
+    await this.deleteFolderRecursive(folderId, userId);
+  }
+
+  private async deleteFolderRecursive(folderId: string, userId: string): Promise<void> {
+    const [documents, subfolders] = await Promise.all([
+      this.docRepo.find({ where: { userId, folderId } }),
+      this.folderRepo.find({ where: { userId, parentId: folderId } }),
     ]);
-    if (subfolders > 0 || documents > 0) {
-      throw new NotFoundException('Folder is not empty');
+
+    for (const doc of documents) {
+      if (doc.weaviateDocId) {
+        await this.weaviate.deleteByDocId(doc.weaviateDocId).catch(() => {});
+      }
+      await this.docRepo.delete({ id: doc.id, userId });
+      await this.fileService.deleteById(doc.fileId).catch(() => {});
     }
-    await this.folderRepo.delete({ id: folder.id, userId });
+
+    for (const subfolder of subfolders) {
+      await this.deleteFolderRecursive(subfolder.id, userId);
+    }
+
+    await this.folderRepo.delete({ id: folderId, userId });
   }
 
   async moveDocument(docId: string, userId: string, targetFolderId: string | null): Promise<void> {
