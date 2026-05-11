@@ -28,6 +28,8 @@ export interface DocumentSearchResult {
   detectedLanguage: string;
   score: number;
   ingestedAt: string;
+  /** Top matching chunks — only present when isAiSearch is true. */
+  chunks?: Array<{ content: string; pageNumber: number; score: number }>;
 }
 
 export interface DocumentsResponse {
@@ -114,9 +116,34 @@ export class QueryService {
       this.logger.warn('Hybrid document search failed — using BM25 only', err);
       hits = await this.weaviate.searchDocumentMetadataByBm25(q, whereFilter, FETCH_LIMIT);
     }
-    return hits
+    const docs = hits
       .filter((h) => (this.getScore(h) ?? 0) >= MIN_SCORE)
       .map((h) => this.mapHit(h));
+
+    // Attach the top matching chunks so the UI can show what caused each hit.
+    const docIds = docs.map((d) => d.docId);
+    if (docIds.length > 0) {
+      try {
+        const CHUNKS_PER_DOC = 3;
+        const childHits = await this.weaviate.searchChildChunksByDocIds(
+          q,
+          vector,
+          docIds,
+          CHUNKS_PER_DOC * docIds.length,
+        );
+        const chunksByDoc = new Map<string, Array<{ content: string; pageNumber: number; score: number }>>();
+        for (const c of childHits) {
+          const arr = chunksByDoc.get(c.docId) ?? [];
+          if (arr.length < CHUNKS_PER_DOC) arr.push({ content: c.content, pageNumber: c.pageNumber, score: c.score });
+          chunksByDoc.set(c.docId, arr);
+        }
+        for (const d of docs) d.chunks = chunksByDoc.get(d.docId) ?? [];
+      } catch (err) {
+        this.logger.warn('Failed to fetch matching chunks for AI search results', err);
+      }
+    }
+
+    return docs;
   }
 
   private async getDocumentsByQuery(

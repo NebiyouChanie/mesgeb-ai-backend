@@ -356,6 +356,48 @@ export class WeaviateService implements OnModuleInit {
   // ─── Search (chunk) ─────────────────────────────────────────────────────────
 
   /**
+   * Fetch the top matching child chunks for a set of document IDs.
+   * Used by the document-search endpoint when AI search is on, to attach
+   * the actual matching excerpts to each result row.
+   */
+  async searchChildChunksByDocIds(
+    q: string,
+    vector: number[] | undefined,
+    docIds: string[],
+    limit: number,
+  ): Promise<Array<{ docId: string; content: string; pageNumber: number; score: number }>> {
+    if (docIds.length === 0) return [];
+
+    const whereFilter =
+      docIds.length === 1
+        ? { path: ['docId'], operator: 'Equal' as const, valueText: docIds[0] }
+        : { operator: 'Or' as const, operands: docIds.map((id) => ({ path: ['docId'], operator: 'Equal' as const, valueText: id })) };
+
+    const hybridArg: { query: string; alpha: number; vector?: number[] } = {
+      query: q,
+      alpha: 0.55,
+    };
+    if (vector?.length) hybridArg.vector = vector;
+
+    const result = await (this.client.graphql
+      .get()
+      .withClassName(CHILD_COLLECTION)
+      .withHybrid(hybridArg)
+      .withLimit(limit)
+      .withWhere(whereFilter)
+      .withFields('docId content pageNumber _additional { score }') as any)
+      .do();
+
+    const hits: any[] = result?.data?.Get?.[CHILD_COLLECTION] ?? [];
+    return hits.map((h) => ({
+      docId:      h.docId      ?? '',
+      content:    h.content    ?? '',
+      pageNumber: h.pageNumber ?? 0,
+      score:      h._additional?.score ?? 0,
+    }));
+  }
+
+  /**
    * Child→Parent retrieval:
    *  1. Search doc_child_chunks by vector (topKChildSearch candidates)
    *  2. Collect unique parentChunkIds from results
