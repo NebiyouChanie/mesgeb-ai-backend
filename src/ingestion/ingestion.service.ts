@@ -55,8 +55,9 @@ export class IngestionService {
     filePath: string,
     originalFilename: string,
     onProgress?: (progress: number, message: string) => void,
+    ingestionMethod: 'auto' | 'vlm' = 'auto',
   ): Promise<IngestResult> {
-    return this.ingestToDocId(documentId, filePath, originalFilename, onProgress);
+    return this.ingestToDocId(documentId, filePath, originalFilename, onProgress, ingestionMethod);
   }
 
   private getMimeType(filePath: string): string {
@@ -81,9 +82,10 @@ export class IngestionService {
   async extractOnly(
     filePath: string,
     originalFilename: string,
+    ingestionMethod: 'auto' | 'vlm' = 'auto',
   ): Promise<import('./extractor/extractor.interface').ExtractedPage[]> {
     const mimeType = this.getMimeType(originalFilename);
-    const extractor = await this.extractorFactory.getExtractor(filePath, mimeType);
+    const extractor = await this.extractorFactory.getExtractor(filePath, mimeType, ingestionMethod);
     return extractor.extract(filePath, mimeType);
   }
 
@@ -158,6 +160,7 @@ export class IngestionService {
     filePath: string,
     originalFilename: string,
     onProgress?: (progress: number, message: string) => void,
+    ingestionMethod: 'auto' | 'vlm' = 'auto',
   ): Promise<IngestResult> {
     const mimeType = this.getMimeType(originalFilename)
     const report = (progress: number, message: string) => {
@@ -167,7 +170,7 @@ export class IngestionService {
 
     this.logger.log(`Starting ingestion: ${originalFilename} (docId: ${docId})`);
     report(5, 'Extracting text');
-    const extractor = await this.extractorFactory.getExtractor(filePath, mimeType);
+    const extractor = await this.extractorFactory.getExtractor(filePath, mimeType, ingestionMethod);
     const rawPages = await extractor.extract(filePath, mimeType);
 
     report(20, 'Cleaning text');

@@ -70,6 +70,9 @@ export class DocumentEntity {
   @Column({ type: 'varchar', nullable: true })
   detectedLanguage: string | null;   // "am", "en", "am+en" (from VLM pipeline)
 
+  @Column({ type: 'varchar', default: 'auto' })
+  ingestionMethod: 'auto' | 'vlm';   // 'auto' = smart detect; 'vlm' = always OCR all pages
+
   @Column({ type: 'json', nullable: true })
   suggestedTags: string[] | null;    // LLM-suggested tags — user confirms or edits
 

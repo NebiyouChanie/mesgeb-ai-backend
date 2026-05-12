@@ -3,8 +3,20 @@ import { Embeddings } from '@langchain/core/embeddings';
 import { GoogleGenerativeAIEmbeddings } from '@langchain/google-genai';
 import { OpenAIEmbeddings } from '@langchain/openai';
 import { OllamaEmbeddings } from '@langchain/ollama';
+import OpenAI from 'openai';
 import { AppConfigService } from '../../config/config.service';
 import { EmbeddingModelIdentifier } from './model.types';
+
+export interface EmbeddingUsage {
+  totalTokens: number;
+  /** 'api' = exact count from provider; 'estimate' = chars/4 approximation */
+  source: 'api' | 'estimate';
+}
+
+export interface EmbeddingResult {
+  vectors: number[][];
+  usage: EmbeddingUsage;
+}
 
 @Injectable()
 export class EmbeddingService {
@@ -85,5 +97,46 @@ export class EmbeddingService {
   async embedTexts(texts: string[]): Promise<number[][]> {
     const embeddings = this.getDefaultEmbeddings();
     return embeddings.embedDocuments(texts);
+  }
+
+  /**
+   * Embeds multiple texts and returns vectors alongside token usage.
+   *
+   * - OpenAI models: exact token count from the API response.
+   * - Google / Ollama models: character-based estimate (chars ÷ 4).
+   *   Google's embedding API does not return usageMetadata in its response,
+   *   so estimation is the best we can do without a separate tokeniser.
+   */
+  async embedTextsWithUsage(texts: string[]): Promise<EmbeddingResult> {
+    const modelId = this.config.embeddingModel as EmbeddingModelIdentifier;
+
+    if (
+      modelId === EmbeddingModelIdentifier.OPENAI_SMALL ||
+      modelId === EmbeddingModelIdentifier.OPENAI_LARGE
+    ) {
+      const apiKey = this.config.openaiApiKey;
+      if (!apiKey) throw new Error('OPENAI_API_KEY is required for OpenAI embeddings');
+
+      const client = new OpenAI({ apiKey });
+      const response = await client.embeddings.create({
+        model: modelId,
+        input: texts,
+      });
+
+      return {
+        vectors: response.data.map((d) => d.embedding),
+        usage: { totalTokens: response.usage.total_tokens, source: 'api' },
+      };
+    }
+
+    // Google and Ollama do not expose token usage in the embedding response —
+    // fall back to LangChain + character estimation.
+    const embeddings = this.getDefaultEmbeddings();
+    const vectors = await embeddings.embedDocuments(texts);
+    const totalChars = texts.reduce((sum, t) => sum + t.length, 0);
+    return {
+      vectors,
+      usage: { totalTokens: Math.ceil(totalChars / 4), source: 'estimate' },
+    };
   }
 }

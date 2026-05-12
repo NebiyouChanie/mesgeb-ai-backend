@@ -43,6 +43,7 @@ export class DocumentService {
     folderId: string | null,
     isPublic: boolean,
     allowedRoles: string[],
+    ingestionMethod: 'auto' | 'vlm' = 'auto',
   ): Promise<DocumentEntity> {
     if (folderId) {
       const folder = await this.folderRepo.findOne({
@@ -64,6 +65,7 @@ export class DocumentService {
       isPublic,
       allowedRoles,
       ingestionStatus: 'pending',
+      ingestionMethod,
     });
 
     // Return immediately — worker picks this up within 5 seconds

@@ -75,12 +75,15 @@ export class DocumentsController {
     @Body('folderId') folderId?: string,
     @Body('isPublic') isPublicRaw?: string,
     @Body('allowedRoles') allowedRolesRaw?: string,
+    @Body('ingestionMethod') ingestionMethodRaw?: string,
   ) {
     if (!file) throw new BadRequestException('No file provided');
     const isPublic = isPublicRaw === 'true';
     const allowedRoles = allowedRolesRaw
       ? allowedRolesRaw.split(',').map((r) => r.trim()).filter(Boolean)
       : [auth.role];
+    const ingestionMethod: 'auto' | 'vlm' =
+      ingestionMethodRaw === 'vlm' ? 'vlm' : 'auto';
 
     // Multer/busboy reads multipart filenames as latin1, but browsers send them
     // as UTF-8. Re-decode to get the correct string for non-ASCII names (e.g. Amharic).
@@ -94,6 +97,7 @@ export class DocumentsController {
       folderId ?? null,
       isPublic,
       allowedRoles,
+      ingestionMethod,
     );
 
     return { documentId: doc.id, fileId: doc.fileId, status: doc.ingestionStatus };

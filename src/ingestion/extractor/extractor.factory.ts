@@ -20,18 +20,28 @@ export class ExtractorFactory {
    * Returns the appropriate extractor for the given file.
    *
    * Routing logic:
-   *   image/*            → VlmExtractor (always)
-   *   scanned PDF        → VlmExtractor (VLM_ENABLED=true, else pdf-parse returns garbage)
-   *   digital PDF        → PdfExtractor
-   *   .txt / .md         → TextExtractor
+   *   image/*                      → VlmExtractor (always)
+   *   PDF + ingestionMethod='vlm'  → VlmExtractor (user explicitly chose full OCR)
+   *   PDF + ingestionMethod='auto' → scan-detect: VlmExtractor if scanned, else PdfExtractor
+   *   .txt / .md                   → TextExtractor
    */
-  async getExtractor(filePath: string, mimeType: string): Promise<IExtractor> {
+  async getExtractor(
+    filePath: string,
+    mimeType: string,
+    ingestionMethod: 'auto' | 'vlm' = 'auto',
+  ): Promise<IExtractor> {
     if (this.isImage(mimeType)) {
       this.logger.debug(`Image file → VLM extractor`);
       return this.vlmExtractor;
     }
 
     if (this.isPdf(mimeType, filePath)) {
+      if (ingestionMethod === 'vlm') {
+        this.logger.debug(`PDF + ingestionMethod=vlm → VLM extractor (all pages)`);
+        return this.vlmExtractor;
+      }
+
+      // auto: detect per document whether it is scanned
       if (this.config.vlmEnabled) {
         const scanned = await this.pdfExtractor.isScanned(filePath);
         if (scanned) {

@@ -38,7 +38,7 @@ export class IngestionWorkerService implements OnModuleInit {
 
       // ── Step 1: Extract only ──────────────────────────────────────────────
       await this.docService.updateIngestionProgress(doc.id, 5, 'Extracting text');
-      const rawPages = await this.ingestionService.extractOnly(filePath, doc.docName);
+      const rawPages = await this.ingestionService.extractOnly(filePath, doc.docName, doc.ingestionMethod);
 
       // ── Step 2: HITL gate — any handwritten content? ──────────────────────
       const hasHandwriting = rawPages.some((p) => p.hasHandwriting);

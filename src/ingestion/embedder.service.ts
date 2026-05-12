@@ -16,27 +16,41 @@ export class EmbedderService {
    * Embeds child chunks in batches.
    * Only child chunks are vectorised — parent chunks are fetched by ID at
    * query time after the child-level search resolves their parentChunkIndex.
+   *
+   * Logs token usage per batch. For OpenAI models the count is exact (from
+   * the API response). For Google/Ollama it is a chars÷4 estimate.
    */
   async embedChunks(chunks: ChildChunk[], batchSize = 50): Promise<EmbeddedChildChunk[]> {
     const results: EmbeddedChildChunk[] = [];
+    const totalBatches = Math.ceil(chunks.length / batchSize);
+    let totalTokens = 0;
+    let usageSource: 'api' | 'estimate' = 'estimate';
 
     for (let i = 0; i < chunks.length; i += batchSize) {
       const batch = chunks.slice(i, i + batchSize);
       const texts = batch.map((c) => c.content);
+      const batchNum = Math.floor(i / batchSize) + 1;
+
+      this.logger.debug(`Embedding batch ${batchNum}/${totalBatches} (${batch.length} chunks)`);
+
+      const { vectors, usage } = await this.embeddingService.embedTextsWithUsage(texts);
+
+      totalTokens += usage.totalTokens;
+      usageSource = usage.source;
 
       this.logger.debug(
-        `Embedding batch ${Math.floor(i / batchSize) + 1}/${Math.ceil(chunks.length / batchSize)} ` +
-        `(${batch.length} child chunks)`,
+        `Batch ${batchNum} — ${usage.totalTokens.toLocaleString()} tokens [${usage.source}]`,
       );
-
-      const vectors = await this.embeddingService.embedTexts(texts);
 
       for (let j = 0; j < batch.length; j++) {
         results.push({ ...batch[j], vector: vectors[j] });
       }
     }
 
-    this.logger.debug(`Embedded ${results.length} child chunks total`);
+    this.logger.log(
+      `Embedded ${results.length} chunks — total ~${totalTokens.toLocaleString()} tokens [${usageSource}]`,
+    );
+
     return results;
   }
 }
