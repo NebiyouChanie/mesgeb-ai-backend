@@ -82,9 +82,13 @@ export class DocumentsController {
       ? allowedRolesRaw.split(',').map((r) => r.trim()).filter(Boolean)
       : [auth.role];
 
+    // Multer/busboy reads multipart filenames as latin1, but browsers send them
+    // as UTF-8. Re-decode to get the correct string for non-ASCII names (e.g. Amharic).
+    const originalName = Buffer.from(file.originalname, 'latin1').toString('utf8');
+
     const doc = await this.documentService.upload(
       file.path,
-      file.originalname,
+      originalName,
       file.mimetype,
       auth,
       folderId ?? null,

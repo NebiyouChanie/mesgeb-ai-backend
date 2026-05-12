@@ -70,9 +70,12 @@ export class AgentService {
       onCharts: (c: ChartConfig[]) => chartsThisTurn.push(...c),
     };
 
+    const syncTrace = this.langfuseService.createTrace(resolvedSessionId, question, auth.userId);
+    const langfuseHandler = this.langfuseService.getCallbackHandler(syncTrace, 'agent-run');
+
     const finalState: AgentState = await this.graphBuilder.getGraph().invoke(
       { messages: [...historyMessages, new HumanMessage(question)] },
-      { configurable, recursionLimit: 25 },
+      { configurable, recursionLimit: 25, callbacks: [langfuseHandler] },
     );
 
     const { answer, citedSources, unverified } = this.buildResponse(
@@ -93,6 +96,8 @@ export class AgentService {
       undefined,
       { unverified },
     );
+
+    await this.langfuseService.flush();
 
     this.logger.log(
       `Answer generated. Cited sources: ${citedSources.length} (unverified=${unverified}, retrieved=${sourcesThisTurn.length})`,
@@ -176,9 +181,13 @@ export class AgentService {
         onCharts: (c: ChartConfig[]) => chartsThisTurn.push(...c),
       };
 
+      const langfuseHandler = trace
+        ? this.langfuseService.getCallbackHandler(trace, 'agent-run')
+        : undefined;
+
       const finalState: AgentState = await this.graphBuilder.getGraph().invoke(
         { messages: [...historyMessages, new HumanMessage(question)] },
-        { configurable, recursionLimit: 25 },
+        { configurable, recursionLimit: 25, callbacks: langfuseHandler ? [langfuseHandler] : [] },
       );
 
       const { answer, citedSources, unverified } = this.buildResponse(
