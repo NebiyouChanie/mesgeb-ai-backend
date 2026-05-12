@@ -2,7 +2,7 @@ import {
   AIMessage,
   AIMessageChunk,
 } from '@langchain/core/messages';
-import { END, MemorySaver, START, StateGraph } from '@langchain/langgraph';
+import { END, START, StateGraph } from '@langchain/langgraph';
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 
 import { GeneralistNode } from './nodes/generalist.node';
@@ -46,13 +46,11 @@ export class AgentGraphBuilder implements OnModuleInit {
   // ─── Private ────────────────────────────────────────────────────────────────
 
   private compile() {
-    // MemorySaver keeps graph checkpoints in memory per thread_id (= sessionId).
-    // This enables multi-turn conversations where the LLM calls tools across
-    // multiple turns — the graph state persists between invocations within
-    // the same session for the lifetime of the server process.
-    // For a production upgrade, swap MemorySaver for a database-backed checkpointer.
-    const checkpointer = new MemorySaver();
-
+    // No checkpointer: each invoke() call receives the full conversation history
+    // via historyMessages from the DB-backed ConversationSummarizerService.
+    // Using MemorySaver here caused messages to be concatenated on top of the
+    // already-checkpointed internal tool-call state, doubling context every turn
+    // and confusing the LLM on follow-up questions.
     const workflow = new StateGraph(AgentStateAnnotation)
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       .addNode(NODE_GENERALIST, this.generalistNode.invoke.bind(this.generalistNode) as any)
@@ -62,7 +60,7 @@ export class AgentGraphBuilder implements OnModuleInit {
       .addConditionalEdges(NODE_GENERALIST, this.router.bind(this))
       .addConditionalEdges(NODE_TOOL_EXECUTION, this.router.bind(this));
 
-    return workflow.compile({ checkpointer });
+    return workflow.compile();
   }
 
   /**
