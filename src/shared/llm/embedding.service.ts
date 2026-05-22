@@ -83,10 +83,35 @@ export class EmbeddingService {
    * Convenience: embed a single string and return the vector.
    */
   async embedText(text: string): Promise<number[]> {
+    const modelId = this.config.embeddingModel;
     const embeddings = this.getDefaultEmbeddings();
-    const vectors = await embeddings.embedDocuments([text]);
+
+    this.logger.log(
+      `[SOURCE_TRACE] embedText: model=${modelId} inputLen=${text.length} input="${text.slice(0, 80)}"`,
+    );
+
+    let vectors: number[][];
+    try {
+      vectors = await embeddings.embedDocuments([text]);
+    } catch (err) {
+      this.logger.error(
+        `[SOURCE_TRACE] embedText: API call threw — model=${modelId} error=${(err as Error).message}`,
+        (err as Error).stack,
+      );
+      throw err;
+    }
+
+    this.logger.log(
+      `[SOURCE_TRACE] embedText: API returned ${vectors.length} vector(s), first vector length=${vectors[0]?.length ?? 'undefined'}`,
+    );
+
     if (!vectors[0]?.length) {
-      throw new Error(`Embedding API returned empty vector for input: "${text.slice(0, 80)}"`);
+      this.logger.error(
+        `[SOURCE_TRACE] embedText: empty vector — model=${modelId} vectors=${JSON.stringify(vectors).slice(0, 200)}`,
+      );
+      throw new Error(
+        `Embedding API returned empty vector for input (model=${modelId}, inputLen=${text.length}): "${text.slice(0, 80)}"`,
+      );
     }
     return vectors[0];
   }

@@ -152,8 +152,16 @@ export class SearchDocumentsTool {
     allowedFileIds: string[],
     config: RunnableConfig,
   ): Promise<{ text: string; sources: AnswerSource[] }> {
+    this.logger.log(
+      `[SOURCE_TRACE] ── searchRaw START ──────────────────────────────────────`,
+    );
+    this.logger.log(
+      `[SOURCE_TRACE] query="${query.slice(0, 120)}" docId=${docId ?? 'none'} allowedDocs=${allowedFileIds.length}`,
+    );
+
     // 1. Embed the query
     const queryVector = await this.embeddingService.embedText(query);
+    this.logger.log(`[SOURCE_TRACE] step1: query embedded (${queryVector.length}-dim vector)`);
 
     // 2. Retrieve from Weaviate
     const rawResults = await this.weaviateService.search(
@@ -164,14 +172,32 @@ export class SearchDocumentsTool {
       docId,
     );
 
+    this.logger.log(
+      `[SOURCE_TRACE] step2: weaviate returned ${rawResults.length} raw parent chunk(s) (topKRetrieval=${this.config.topKRetrieval})`,
+    );
+    rawResults.forEach((r, i) => {
+      this.logger.log(
+        `[SOURCE_TRACE]   raw[${i}] chunkId=${r.chunk.id} file="${r.chunk.filename}" page=${r.chunk.pageNumber} vectorScore=${r.score.toFixed(4)}`,
+      );
+    });
+
     // 3. Apply minimum score filter
     const filtered = rawResults.filter((r) => r.score >= this.config.minChunkScore);
 
-    this.logger.debug(
-      `searchRaw: query="${query.slice(0, 60)}" → ${rawResults.length} raw, ${filtered.length} above min score`,
+    this.logger.log(
+      `[SOURCE_TRACE] step3: min-score filter (threshold=${this.config.minChunkScore}) → ${rawResults.length} raw → ${filtered.length} passed`,
     );
+    const dropped = rawResults.filter((r) => r.score < this.config.minChunkScore);
+    if (dropped.length > 0) {
+      dropped.forEach((r, i) => {
+        this.logger.log(
+          `[SOURCE_TRACE]   dropped[${i}] chunkId=${r.chunk.id} file="${r.chunk.filename}" page=${r.chunk.pageNumber} score=${r.score.toFixed(4)} (below threshold)`,
+        );
+      });
+    }
 
     if (filtered.length === 0) {
+      this.logger.log(`[SOURCE_TRACE] step3: no chunks above min score — returning empty`);
       return { text: '', sources: [] };
     }
 
@@ -184,6 +210,8 @@ export class SearchDocumentsTool {
       docId:       r.chunk.docId,
       vectorScore: r.score,
     }));
+
+    this.logger.log(`[SOURCE_TRACE] step4: built ${finalChunks.length} WorkChunk(s)`);
 
     // 5. Rerank with Cohere if enabled. We pass the WorkChunk through as a
     // RetrievedChunk superset so chunkId / vectorScore travel with each
@@ -201,6 +229,10 @@ export class SearchDocumentsTool {
         vectorScore: c.vectorScore,
       }));
 
+      this.logger.log(
+        `[SOURCE_TRACE] step5: sending ${chunksToRerank.length} chunk(s) to Cohere reranker`,
+      );
+
       const reranked = (await this.rerankerService.rerank(
         query,
         chunksToRerank,
@@ -216,7 +248,18 @@ export class SearchDocumentsTool {
         rerankScore: r.score,
       }));
 
-      this.logger.debug(`searchRaw: reranked to ${finalChunks.length} chunks`);
+      this.logger.log(
+        `[SOURCE_TRACE] step5: Cohere reranked → ${finalChunks.length} chunk(s) above reranker threshold`,
+      );
+      finalChunks.forEach((c, i) => {
+        this.logger.log(
+          `[SOURCE_TRACE]   reranked[${i}] chunkId=${c.chunkId} file="${c.filename}" page=${c.pageNumber} vectorScore=${c.vectorScore.toFixed(4)} rerankScore=${(c.rerankScore ?? 0).toFixed(4)}`,
+        );
+      });
+    } else {
+      this.logger.log(
+        `[SOURCE_TRACE] step5: Cohere reranker disabled — using vector-score order`,
+      );
     }
 
     // 5b. Cap the survivors to topNToLLM per call. The reranker has already
@@ -224,11 +267,22 @@ export class SearchDocumentsTool {
     // disabled we fall back to vector-score order from Weaviate. Either way
     // we keep the top N so the LLM does not get drowned in marginal context.
     if (finalChunks.length > this.config.topNToLLM) {
-      this.logger.debug(
-        `searchRaw: capping ${finalChunks.length} -> ${this.config.topNToLLM} (topNToLLM)`,
+      this.logger.log(
+        `[SOURCE_TRACE] step5b: capping ${finalChunks.length} → ${this.config.topNToLLM} (topNToLLM limit)`,
       );
       finalChunks = finalChunks.slice(0, this.config.topNToLLM);
+    } else {
+      this.logger.log(
+        `[SOURCE_TRACE] step5b: ${finalChunks.length} chunk(s) ≤ topNToLLM=${this.config.topNToLLM}, no cap needed`,
+      );
     }
+
+    // 5c. Log the full raw content of every chunk that will be shown to the LLM.
+    finalChunks.forEach((c, i) => {
+      this.logger.log(
+        `[SOURCE_TRACE] ── chunk[${i}] chunkId=${c.chunkId} file="${c.filename}" page=${c.pageNumber} ──\n${c.content}\n── end chunk[${i}] ──`,
+      );
+    });
 
     // 6. Build AnswerSource list for the registry / UI.
     // documentId is critical here — the frontend's CitationPanel uses it to
@@ -244,6 +298,15 @@ export class SearchDocumentsTool {
       rerankScore: chunk.rerankScore,   // Cohere relevance (only when reranker ran)
     }));
 
+    this.logger.log(
+      `[SOURCE_TRACE] step6: built ${sources.length} AnswerSource(s) for registry/UI`,
+    );
+    sources.forEach((s, i) => {
+      this.logger.log(
+        `[SOURCE_TRACE]   source[${i}] chunkId=${s.chunkId} docId=${s.documentId} file="${s.filename}" page=${s.pageNumber} excerpt="${s.excerpt.slice(0, 60).replace(/\n/g, ' ')}..."`,
+      );
+    });
+
     // 7. Register against the turn-level registry and rebind to the canonical
     // AnswerSource for each chunk (so duplicates retrieved by a later search
     // or by another `generate_report` section keep the same `[Source N]`).
@@ -256,8 +319,23 @@ export class SearchDocumentsTool {
     }
     const registered = registerChunks(registry, sources);
 
+    this.logger.log(
+      `[SOURCE_TRACE] step7: registry now has ${registry.order.length} unique chunk(s) this turn`,
+    );
+    registry.order.forEach((id, i) => {
+      const s = registry.byId.get(id)!;
+      this.logger.log(
+        `[SOURCE_TRACE]   registry[${i}] [Source ${i + 1}] chunkId=${id} file="${s.filename}" page=${s.pageNumber}`,
+      );
+    });
+
     // 8. Format for LLM using the canonical [Source N] from the registry.
     const text = this.formatChunksForLlm(finalChunks, query, registry);
+
+    this.logger.log(
+      `[SOURCE_TRACE] step8: formatted ${finalChunks.length} chunk(s) for LLM (text length=${text.length})`,
+    );
+    this.logger.log(`[SOURCE_TRACE] ── searchRaw END ────────────────────────────────────────`);
 
     return { text, sources: registered };
   }

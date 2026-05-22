@@ -415,6 +415,10 @@ export class WeaviateService implements OnModuleInit {
   ): Promise<SearchResult[]> {
     if (allowedFileIds.length === 0) return [];
 
+    this.logger.log(
+      `[SOURCE_TRACE] weaviate.search START — query="${queryText.slice(0, 80)}" topK=${topK} allowedDocs=${allowedFileIds.length} scopedDocId=${docId ?? 'none'}`,
+    );
+
     // ── Step 1: search child chunks ───────────────────────────────────────────
     const accessFilter =
       allowedFileIds.length === 1
@@ -449,13 +453,24 @@ export class WeaviateService implements OnModuleInit {
     const childResult = await childQuery.do();
     const childHits: any[] = childResult?.data?.Get?.[CHILD_COLLECTION] ?? [];
 
+    this.logger.log(
+      `[SOURCE_TRACE] weaviate child search returned ${childHits.length} hit(s)`,
+    );
+    if (childHits.length > 0) {
+      childHits.forEach((h, i) => {
+        this.logger.log(
+          `[SOURCE_TRACE]   child[${i}] parentChunkId=${h.parentChunkId} page=${h.pageNumber} score=${Number(h._additional?.score ?? 0).toFixed(4)}`,
+        );
+      });
+    }
+
     if (childHits.length === 0) return [];
 
     // ── Step 2: collect unique parent IDs, keeping best child score per parent ─
     const parentScoreMap = new Map<string, number>();
     for (const hit of childHits) {
       const pid: string = hit.parentChunkId;
-      const score: number = hit._additional?.score ?? 0;
+      const score: number = Number(hit._additional?.score ?? 0);
       if (!parentScoreMap.has(pid) || score > parentScoreMap.get(pid)!) {
         parentScoreMap.set(pid, score);
       }
@@ -466,6 +481,15 @@ export class WeaviateService implements OnModuleInit {
       .sort((a, b) => b[1] - a[1])
       .slice(0, topK)
       .map(([id]) => id);
+
+    this.logger.log(
+      `[SOURCE_TRACE] ${parentScoreMap.size} unique parent(s) from child hits → capped to ${rankedParentIds.length} (topK=${topK})`,
+    );
+    rankedParentIds.forEach((pid, i) => {
+      this.logger.log(
+        `[SOURCE_TRACE]   ranked parent[${i}] id=${pid} bestChildScore=${Number(parentScoreMap.get(pid) ?? 0).toFixed(4)}`,
+      );
+    });
 
     // ── Step 3: fetch parent chunks by UUID ───────────────────────────────────
     const parentFetches = rankedParentIds.map((pid) =>
@@ -485,7 +509,10 @@ export class WeaviateService implements OnModuleInit {
     for (let i = 0; i < rankedParentIds.length; i++) {
       const pid = rankedParentIds[i];
       const obj = parentObjects[i];
-      if (!obj) continue;
+      if (!obj) {
+        this.logger.log(`[SOURCE_TRACE]   parent[${i}] id=${pid} — fetch returned null, skipping`);
+        continue;
+      }
 
       const props = obj.properties as any;
       results.push({
@@ -502,6 +529,15 @@ export class WeaviateService implements OnModuleInit {
         score: parentScoreMap.get(pid) ?? 0,
       });
     }
+
+    this.logger.log(
+      `[SOURCE_TRACE] weaviate.search END — returning ${results.length} parent chunk(s)`,
+    );
+    results.forEach((r, i) => {
+      this.logger.log(
+        `[SOURCE_TRACE]   result[${i}] chunkId=${r.chunk.id} file="${r.chunk.filename}" page=${r.chunk.pageNumber} score=${r.score.toFixed(4)} contentLen=${r.chunk.content.length}`,
+      );
+    });
 
     return results;
   }

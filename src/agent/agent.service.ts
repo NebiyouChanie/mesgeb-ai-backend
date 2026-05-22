@@ -254,6 +254,24 @@ export class AgentService {
     streamedAnswer?: string,
   ): { answer: string; citedSources: AnswerSource[]; unverified: boolean } {
     const citedChunkIds = finalState.citedChunkIds ?? [];
+
+    this.logger.log(
+      `[SOURCE_TRACE] ── buildResponse ────────────────────────────────────────`,
+    );
+    this.logger.log(
+      `[SOURCE_TRACE] citedChunkIds from state: ${citedChunkIds.length} id(s) | registry size: ${registry.order.length} | retrievedThisTurn: ${retrievedThisTurn.length}`,
+    );
+    citedChunkIds.forEach((id, i) => {
+      const s = registry.byId.get(id);
+      if (s) {
+        this.logger.log(
+          `[SOURCE_TRACE]   cited[${i}] chunkId=${id} → file="${s.filename}" page=${s.pageNumber} docId=${s.documentId}`,
+        );
+      } else {
+        this.logger.log(`[SOURCE_TRACE]   cited[${i}] chunkId=${id} → NOT FOUND in registry`);
+      }
+    });
+
     const citedSources: AnswerSource[] = citedChunkIds
       .map((id) => registry.byId.get(id))
       .filter((s): s is AnswerSource => !!s);
@@ -277,6 +295,16 @@ export class AgentService {
         `Answer flagged unverified despite ${retrievedThisTurn.length} retrieved chunk(s) — model failed to cite via final_answer`,
       );
     }
+
+    this.logger.log(
+      `[SOURCE_TRACE] → citedSources sent to client: ${citedSources.length} source(s) unverified=${unverified}`,
+    );
+    citedSources.forEach((s, i) => {
+      this.logger.log(
+        `[SOURCE_TRACE]   finalSource[${i}] chunkId=${s.chunkId} file="${s.filename}" page=${s.pageNumber} docId=${s.documentId} excerpt="${s.excerpt.slice(0, 60).replace(/\n/g, ' ')}..."`,
+      );
+    });
+    this.logger.log(`[SOURCE_TRACE] ── buildResponse END ──────────────────────────────────`);
 
     return { answer, citedSources, unverified };
   }

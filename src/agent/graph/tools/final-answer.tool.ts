@@ -55,6 +55,16 @@ export class FinalAnswerTool {
   ): FinalAnswerHandlerResult {
     const registry = (config.configurable as AgentConfigurable).registry;
 
+    this.logger.log(
+      `[SOURCE_TRACE] ── final_answer received ───────────────────────────────────`,
+    );
+    this.logger.log(
+      `[SOURCE_TRACE] LLM submitted ${input.citations.length} citation(s), registry has ${registry.order.length} known chunk(s)`,
+    );
+    input.citations.forEach((id, i) => {
+      this.logger.log(`[SOURCE_TRACE]   citation[${i}] chunkId=${id}`);
+    });
+
     const validIds = new Set(registry.byId.keys());
     const cleanCitations: string[] = [];
     const dropped: string[] = [];
@@ -69,9 +79,26 @@ export class FinalAnswerTool {
         `final_answer: dropped ${dropped.length} unknown chunk_id(s) ` +
         `(model hallucinated): ${dropped.slice(0, 3).join(', ')}...`,
       );
+      dropped.forEach((id, i) => {
+        this.logger.log(`[SOURCE_TRACE]   dropped[${i}] chunkId=${id} (not in registry — hallucinated)`);
+      });
     }
 
+    this.logger.log(
+      `[SOURCE_TRACE] validation: ${cleanCitations.length} valid / ${dropped.length} dropped`,
+    );
+    cleanCitations.forEach((id, i) => {
+      const s = registry.byId.get(id)!;
+      this.logger.log(
+        `[SOURCE_TRACE]   valid[${i}] chunkId=${id} file="${s.filename}" page=${s.pageNumber}`,
+      );
+    });
+
     const unverified = cleanCitations.length === 0;
+    if (unverified) {
+      this.logger.log(`[SOURCE_TRACE] → unverified=true (no valid citations survived)`);
+    }
+    this.logger.log(`[SOURCE_TRACE] ── final_answer END ─────────────────────────────────────`);
 
     return {
       toolMessage: new ToolMessage({
