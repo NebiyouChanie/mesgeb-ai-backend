@@ -73,6 +73,15 @@ export class DocumentEntity {
   @Column({ type: 'varchar', default: 'auto' })
   ingestionMethod: 'auto' | 'vlm';   // 'auto' = smart detect; 'vlm' = always OCR all pages
 
+  @Column({ type: 'varchar', default: 'narrative' })
+  chunkingStrategy: string;           // 'narrative' | 'record_regex:<pattern>' | 'record_llm'
+
+  @Column({ type: 'int', nullable: true })
+  recordCount: number | null;         // number of records detected by structure detector
+
+  @Column({ type: 'int', nullable: true })
+  embeddingTokensUsed: number | null; // total tokens consumed during embedding
+
   @Column({ type: 'json', nullable: true })
   suggestedTags: string[] | null;    // LLM-suggested tags — user confirms or edits
 

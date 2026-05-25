@@ -73,6 +73,16 @@ export class AppConfigService {
     return parseInt(process.env.CHILD_CHUNK_OVERLAP ?? '50', 10);
   }
 
+  /** Log a warning when a single record exceeds this size (chars). */
+  get recordSizeWarning(): number {
+    return parseInt(process.env.RECORD_SIZE_WARNING ?? '15000', 10);
+  }
+
+  /** Force-split a record only when it exceeds this ceiling (chars). */
+  get recordSizeCeiling(): number {
+    return parseInt(process.env.RECORD_SIZE_CEILING ?? '40000', 10);
+  }
+
   /** How many child chunks to retrieve before the parent lookup step. */
   get topKChildSearch(): number {
     return parseInt(process.env.TOP_K_CHILD_SEARCH ?? '20', 10);

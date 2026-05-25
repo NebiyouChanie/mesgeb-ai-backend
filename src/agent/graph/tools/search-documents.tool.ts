@@ -30,9 +30,12 @@ interface WorkChunk {
   content: string;
   filename: string;
   pageNumber: number;
+  pageEnd: number;
   docId: string;
   vectorScore: number;
   rerankScore?: number;
+  /** Full child chunk content — for PDF text highlighting. */
+  highlightText: string;
 }
 
 // ─── Tool input schema ────────────────────────────────────────────────────────
@@ -203,12 +206,14 @@ export class SearchDocumentsTool {
 
     // 4. Build the working set with stable chunkId + vectorScore preserved.
     let finalChunks: WorkChunk[] = filtered.map((r) => ({
-      chunkId:     r.chunk.id,
-      content:     r.chunk.content,
-      filename:    r.chunk.filename,
-      pageNumber:  r.chunk.pageNumber,
-      docId:       r.chunk.docId,
-      vectorScore: r.score,
+      chunkId:       r.chunk.id,
+      content:       r.chunk.content,
+      filename:      r.chunk.filename,
+      pageNumber:    r.chunk.pageNumber,
+      pageEnd:       r.chunk.pageEnd,
+      docId:         r.chunk.docId,
+      vectorScore:   r.score,
+      highlightText: r.highlightText,
     }));
 
     this.logger.log(`[SOURCE_TRACE] step4: built ${finalChunks.length} WorkChunk(s)`);
@@ -217,16 +222,18 @@ export class SearchDocumentsTool {
     // RetrievedChunk superset so chunkId / vectorScore travel with each
     // candidate via object spread inside the reranker.
     if (this.config.cohereEnabled && finalChunks.length > 0) {
-      type RerankPayload = RetrievedChunk & { chunkId: string; vectorScore: number };
+      type RerankPayload = RetrievedChunk & { chunkId: string; vectorScore: number; pageEnd: number; highlightText: string };
 
       const chunksToRerank: RerankPayload[] = finalChunks.map((c) => ({
-        chunkId:     c.chunkId,
-        content:     c.content,
-        filename:    c.filename,
-        pageNumber:  c.pageNumber,
-        docId:       c.docId,
-        score:       c.vectorScore,
-        vectorScore: c.vectorScore,
+        chunkId:       c.chunkId,
+        content:       c.content,
+        filename:      c.filename,
+        pageNumber:    c.pageNumber,
+        pageEnd:       c.pageEnd,
+        docId:         c.docId,
+        score:         c.vectorScore,
+        vectorScore:   c.vectorScore,
+        highlightText: c.highlightText,
       }));
 
       this.logger.log(
@@ -239,13 +246,15 @@ export class SearchDocumentsTool {
       )) as RerankPayload[];
 
       finalChunks = reranked.map((r) => ({
-        chunkId:     r.chunkId,
-        content:     r.content,
-        filename:    r.filename,
-        pageNumber:  r.pageNumber,
-        docId:       r.docId,
-        vectorScore: r.vectorScore,
-        rerankScore: r.score,
+        chunkId:       r.chunkId,
+        content:       r.content,
+        filename:      r.filename,
+        pageNumber:    r.pageNumber,
+        pageEnd:       r.pageEnd,
+        docId:         r.docId,
+        vectorScore:   r.vectorScore,
+        rerankScore:   r.score,
+        highlightText: r.highlightText,
       }));
 
       this.logger.log(
@@ -289,13 +298,15 @@ export class SearchDocumentsTool {
     // fetch the actual PDF/image. Without it, chip clicks fall back to a
     // popover instead of opening the side drawer.
     const sources: AnswerSource[] = finalChunks.map((chunk) => ({
-      chunkId:     chunk.chunkId,
-      documentId:  chunk.docId,
-      filename:    chunk.filename,
-      pageNumber:  chunk.pageNumber,
-      excerpt:     this.extractBestExcerpt(chunk.content, query),
-      vectorScore: chunk.vectorScore,   // Weaviate hybrid score (always present)
-      rerankScore: chunk.rerankScore,   // Cohere relevance (only when reranker ran)
+      chunkId:       chunk.chunkId,
+      documentId:    chunk.docId,
+      filename:      chunk.filename,
+      pageNumber:    chunk.pageNumber,
+      pageEnd:       chunk.pageEnd,
+      excerpt:       this.extractBestExcerpt(chunk.content, query),
+      highlightText: chunk.highlightText,
+      vectorScore:   chunk.vectorScore,   // Weaviate hybrid score (always present)
+      rerankScore:   chunk.rerankScore,   // Cohere relevance (only when reranker ran)
     }));
 
     this.logger.log(
@@ -389,10 +400,13 @@ export class SearchDocumentsTool {
     const context = chunks
       .map((c) => {
         const n = sourceNumber(registry, c.chunkId);
+        const pageLabel = c.pageEnd > c.pageNumber
+          ? `Pages ${c.pageNumber}–${c.pageEnd}`
+          : `Page ${c.pageNumber}`;
         return [
           `[Source ${n}]`,
           `chunk_id: ${c.chunkId}`,
-          `From: ${c.filename}, Page ${c.pageNumber}`,
+          `From: ${c.filename}, ${pageLabel}`,
           '',
           c.content,
         ].join('\n');

@@ -61,7 +61,7 @@ export class IngestionWorkerService implements OnModuleInit {
           this.docService.updateIngestionProgress(doc.id, progress, message),
       );
 
-      await this.docService.markIngested(doc.id, result.chunkCount);
+      await this.docService.markIngested(doc.id, result.chunkCount, result.chunkingStrategy, result.recordCount, result.embeddingTokensUsed);
       this.logger.log(`Document ${doc.id} ingested: ${result.chunkCount} chunks`);
 
       if (result.extractedPreview) {

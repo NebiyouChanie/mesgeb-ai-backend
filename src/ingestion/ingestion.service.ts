@@ -17,6 +17,12 @@ export interface IngestResult {
   extractor: string;
   /** First 2 000 chars of cleaned text — used for auto-tag suggestion. */
   extractedPreview: string;
+  /** Which chunking path was taken: 'narrative' | 'record_regex:<pattern>' | 'record_llm' */
+  chunkingStrategy: string;
+  /** Number of records detected by structure detector, or null for narrative. */
+  recordCount: number | null;
+  /** Total embedding tokens consumed for this document. */
+  embeddingTokensUsed: number;
 }
 
 @Injectable()
@@ -114,13 +120,13 @@ export class IngestionService {
       .filter((page) => page.content.length > 20);
 
     report(35, 'Chunking text');
-    const { parentChunks, childChunks } = await this.chunker.chunkPages(cleanedPages);
+    const { parentChunks, childChunks, strategy, recordCount } = await this.chunker.chunkPages(cleanedPages);
     if (parentChunks.length === 0) {
       throw new Error('No content extracted from document after HITL review. Is the confirmed text empty?');
     }
 
     report(50, `Embedding ${childChunks.length} child chunks`);
-    const embeddedChildren = await this.embedder.embedChunks(childChunks);
+    const { chunks: embeddedChildren, tokensUsed } = await this.embedder.embedChunks(childChunks);
 
     report(80, `Storing ${parentChunks.length} parent + ${childChunks.length} child chunks`);
     const ingestedAt = new Date().toISOString();
@@ -137,7 +143,7 @@ export class IngestionService {
 
     report(100, 'Done');
     this.logger.log(
-      `HITL ingestion complete: ${originalFilename} → ${parentChunks.length} parent, ${childChunks.length} child chunks`,
+      `HITL ingestion complete: ${originalFilename} → ${parentChunks.length} parent, ${childChunks.length} child chunks (${strategy}, ~${tokensUsed} tokens)`,
     );
 
     const extractedPreview = cleanedPages
@@ -152,6 +158,9 @@ export class IngestionService {
       chunkCount: childChunks.length,
       extractor: 'vlm+hitl',
       extractedPreview,
+      chunkingStrategy: strategy,
+      recordCount,
+      embeddingTokensUsed: tokensUsed,
     };
   }
 
@@ -182,13 +191,13 @@ export class IngestionService {
       .filter((page) => page.content.length > 20);
 
     report(35, 'Chunking text');
-    const { parentChunks, childChunks } = await this.chunker.chunkPages(cleanedPages);
+    const { parentChunks, childChunks, strategy, recordCount } = await this.chunker.chunkPages(cleanedPages);
     if (parentChunks.length === 0) {
       throw new Error('No content extracted from document. Is the file empty or unreadable?');
     }
 
     report(50, `Embedding ${childChunks.length} child chunks`);
-    const embeddedChildren = await this.embedder.embedChunks(childChunks);
+    const { chunks: embeddedChildren, tokensUsed } = await this.embedder.embedChunks(childChunks);
 
     report(80, `Storing ${parentChunks.length} parent + ${childChunks.length} child chunks`);
     const ingestedAt = new Date().toISOString();
@@ -203,7 +212,7 @@ export class IngestionService {
 
     report(100, 'Done');
     this.logger.log(
-      `Ingestion complete: ${originalFilename} → ${parentChunks.length} parent, ${childChunks.length} child chunks stored`,
+      `Ingestion complete: ${originalFilename} → ${parentChunks.length} parent, ${childChunks.length} child chunks stored (${strategy}, ~${tokensUsed} tokens)`,
     );
 
     const extractedPreview = cleanedPages
@@ -218,6 +227,9 @@ export class IngestionService {
       chunkCount: childChunks.length,
       extractor: extractor.name,
       extractedPreview,
+      chunkingStrategy: strategy,
+      recordCount,
+      embeddingTokensUsed: tokensUsed,
     };
   }
 }

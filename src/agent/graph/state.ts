@@ -70,9 +70,13 @@ export interface AnswerSource {
   documentId: string;
   filename: string;
   pageNumber: number;
+  /** Last page of the record/chunk range. Equals pageNumber for single-page chunks. */
+  pageEnd?: number;
   excerpt: string;
-  vectorScore?: number;       // NEW — Weaviate hybrid score (always present after retrieval)
-  rerankScore?: number;       // NEW — Cohere relevance score (only present when reranker ran)
+  /** Full child chunk content — used by the PDF viewer for text highlighting. */
+  highlightText?: string;
+  vectorScore?: number;       // Weaviate hybrid score (always present after retrieval)
+  rerankScore?: number;       // Cohere relevance score (only present when reranker ran)
 }
 
 export interface ChartDataset {

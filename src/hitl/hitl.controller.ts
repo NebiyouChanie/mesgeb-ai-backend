@@ -119,7 +119,7 @@ export class HitlController {
         this.documentService.updateIngestionProgress(documentId, progress, message),
     );
 
-    await this.documentService.markIngested(documentId, result.chunkCount);
+    await this.documentService.markIngested(documentId, result.chunkCount, result.chunkingStrategy, result.recordCount, result.embeddingTokensUsed);
 
     this.logger.log(
       `Document ${documentId} ingested after HITL review: ${result.chunkCount} chunks`,

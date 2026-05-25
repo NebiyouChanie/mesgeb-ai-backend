@@ -103,13 +103,22 @@ export class DocumentService {
     await this.docRepo.update(docId, { ingestionProgress: progress, ingestionMessage: message });
   }
 
-  async markIngested(docId: string, chunkCount: number): Promise<void> {
+  async markIngested(
+    docId: string,
+    chunkCount: number,
+    chunkingStrategy?: string,
+    recordCount?: number | null,
+    embeddingTokensUsed?: number,
+  ): Promise<void> {
     await this.docRepo.update(docId, {
       ingestionStatus: 'ingested',
       ingestionProgress: 100,
       ingestionMessage: null,
       ingestionError: null,
       chunkCount,
+      ...(chunkingStrategy != null && { chunkingStrategy }),
+      ...(recordCount !== undefined && { recordCount }),
+      ...(embeddingTokensUsed != null && { embeddingTokensUsed }),
     });
     await this.syncDocumentWeaviateMetadata(docId);
   }

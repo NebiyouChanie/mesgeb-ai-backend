@@ -6,6 +6,11 @@ export interface EmbeddedChildChunk extends ChildChunk {
   vector: number[];
 }
 
+export interface EmbedChunksResult {
+  chunks: EmbeddedChildChunk[];
+  tokensUsed: number;
+}
+
 @Injectable()
 export class EmbedderService {
   private readonly logger = new Logger(EmbedderService.name);
@@ -20,7 +25,7 @@ export class EmbedderService {
    * Logs token usage per batch. For OpenAI models the count is exact (from
    * the API response). For Google/Ollama it is a chars÷4 estimate.
    */
-  async embedChunks(chunks: ChildChunk[], batchSize = 50): Promise<EmbeddedChildChunk[]> {
+  async embedChunks(chunks: ChildChunk[], batchSize = 50): Promise<EmbedChunksResult> {
     const results: EmbeddedChildChunk[] = [];
     const totalBatches = Math.ceil(chunks.length / batchSize);
     let totalTokens = 0;
@@ -51,6 +56,6 @@ export class EmbedderService {
       `Embedded ${results.length} chunks — total ~${totalTokens.toLocaleString()} tokens [${usageSource}]`,
     );
 
-    return results;
+    return { chunks: results, tokensUsed: totalTokens };
   }
 }

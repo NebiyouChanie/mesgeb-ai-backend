@@ -13,7 +13,7 @@ async function test() {
   await weaviate.addParentAndChildChunks(
     'test-doc-001',
     'test.pdf',
-    [{ content: 'The procurement policy requires three quotes for any purchase over 500 EUR. Additional context about the procurement process goes here.', chunkIndex: 0, pageNumber: 1 }],
+    [{ content: 'The procurement policy requires three quotes for any purchase over 500 EUR. Additional context about the procurement process goes here.', chunkIndex: 0, pageNumber: 1, pageEnd: 1 }],
     [{ content: 'The procurement policy requires three quotes for any purchase over 500 EUR.', chunkIndex: 0, parentChunkIndex: 0, pageNumber: 1, vector: fakeVector }],
     'test',
     new Date().toISOString(),

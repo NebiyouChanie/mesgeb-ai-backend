@@ -14,6 +14,7 @@ export interface StoredParentChunk {
   filename: string;
   content: string;
   pageNumber: number;
+  pageEnd: number;
   chunkIndex: number;
   extractor: string;
   ingestedAt: string;
@@ -22,6 +23,10 @@ export interface StoredParentChunk {
 export interface SearchResult {
   chunk: StoredParentChunk;
   score: number;
+  /** Page number of the best-scoring child chunk — where to scroll in the PDF. */
+  childPageNumber: number;
+  /** Content of the best-scoring child chunk — for PDF text highlighting. */
+  highlightText: string;
 }
 
 // ─── Collection names ─────────────────────────────────────────────────────────
@@ -57,6 +62,7 @@ export class WeaviateService implements OnModuleInit {
       { name: 'filename',    dataType: ['text'] },
       { name: 'content',     dataType: ['text'] },
       { name: 'pageNumber',  dataType: ['int']  },
+      { name: 'pageEnd',     dataType: ['int']  },
       { name: 'chunkIndex',  dataType: ['int']  },
       { name: 'extractor',   dataType: ['text'] },
       { name: 'ingestedAt',  dataType: ['date'] },
@@ -303,6 +309,7 @@ export class WeaviateService implements OnModuleInit {
         filename,
         content:    p.content,
         pageNumber: p.pageNumber,
+        pageEnd:    p.pageEnd,
         chunkIndex: p.chunkIndex,
         extractor,
         ingestedAt,
@@ -448,7 +455,7 @@ export class WeaviateService implements OnModuleInit {
       .withHybrid({ query: queryText, vector: queryVector, alpha: 0.55 })
       .withLimit(this.config.topKChildSearch)
       .withWhere(whereFilter)
-      .withFields('docId parentChunkId pageNumber chunkIndex _additional { id score }');
+      .withFields('docId parentChunkId content pageNumber chunkIndex _additional { id score }');
 
     const childResult = await childQuery.do();
     const childHits: any[] = childResult?.data?.Get?.[CHILD_COLLECTION] ?? [];
@@ -466,13 +473,18 @@ export class WeaviateService implements OnModuleInit {
 
     if (childHits.length === 0) return [];
 
-    // ── Step 2: collect unique parent IDs, keeping best child score per parent ─
+    // ── Step 2: collect unique parent IDs, keeping best child score + info per parent ─
     const parentScoreMap = new Map<string, number>();
+    const parentChildInfoMap = new Map<string, { pageNumber: number; content: string }>();
     for (const hit of childHits) {
       const pid: string = hit.parentChunkId;
       const score: number = Number(hit._additional?.score ?? 0);
       if (!parentScoreMap.has(pid) || score > parentScoreMap.get(pid)!) {
         parentScoreMap.set(pid, score);
+        parentChildInfoMap.set(pid, {
+          pageNumber: hit.pageNumber ?? 0,
+          content: hit.content ?? '',
+        });
       }
     }
 
@@ -515,6 +527,7 @@ export class WeaviateService implements OnModuleInit {
       }
 
       const props = obj.properties as any;
+      const childInfo = parentChildInfoMap.get(pid);
       results.push({
         chunk: {
           id:         pid,
@@ -522,11 +535,14 @@ export class WeaviateService implements OnModuleInit {
           filename:   props.filename   ?? '',
           content:    props.content    ?? '',
           pageNumber: props.pageNumber ?? 0,
+          pageEnd:    props.pageEnd    ?? props.pageNumber ?? 0,
           chunkIndex: props.chunkIndex ?? 0,
           extractor:  props.extractor  ?? '',
           ingestedAt: props.ingestedAt ?? '',
         },
         score: parentScoreMap.get(pid) ?? 0,
+        childPageNumber: childInfo?.pageNumber ?? props.pageNumber ?? 0,
+        highlightText:   childInfo?.content ?? '',
       });
     }
 
