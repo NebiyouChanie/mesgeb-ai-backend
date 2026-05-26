@@ -64,6 +64,15 @@ export class LangfuseService implements OnModuleDestroy {
     });
   }
 
+  /**
+   * Attaches a numeric score (0–1) to a trace. Used by FaithfulnessCheckerService.
+   */
+  scoreNumeric(traceId: string, name: string, value: number): void {
+    if (!this.enabled) return;
+    const trace = this.client.trace({ id: traceId });
+    trace.score({ name, value, dataType: 'NUMERIC' });
+  }
+
   async flush(): Promise<void> {
     await this.client.flushAsync();
   }

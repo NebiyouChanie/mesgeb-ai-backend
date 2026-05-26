@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { AppConfigService } from '../../../config/config.service';
 import { EmbeddingService } from '../../../shared/llm/embedding.service';
 import { RerankerService, RetrievedChunk } from '../../../shared/reranker/reranker.service';
-import { WeaviateService } from '../../../vectorstore/weaviate.service';
+import { WeaviateService, SearchResult } from '../../../vectorstore/weaviate.service';
 import { AnswerSource, AgentConfigurable, TurnRegistry, sourceNumber, registerChunks } from '../state';
 
 // ─── Result type ──────────────────────────────────────────────────────────────
@@ -184,20 +184,8 @@ export class SearchDocumentsTool {
       );
     });
 
-    // 3. Apply minimum score filter
-    const filtered = rawResults.filter((r) => r.score >= this.config.minChunkScore);
-
-    this.logger.log(
-      `[SOURCE_TRACE] step3: min-score filter (threshold=${this.config.minChunkScore}) → ${rawResults.length} raw → ${filtered.length} passed`,
-    );
-    const dropped = rawResults.filter((r) => r.score < this.config.minChunkScore);
-    if (dropped.length > 0) {
-      dropped.forEach((r, i) => {
-        this.logger.log(
-          `[SOURCE_TRACE]   dropped[${i}] chunkId=${r.chunk.id} file="${r.chunk.filename}" page=${r.chunk.pageNumber} score=${r.score.toFixed(4)} (below threshold)`,
-        );
-      });
-    }
+    // 3. Apply adaptive score filter
+    const filtered = this.applyAdaptiveFilter(rawResults);
 
     if (filtered.length === 0) {
       this.logger.log(`[SOURCE_TRACE] step3: no chunks above min score — returning empty`);
@@ -352,6 +340,45 @@ export class SearchDocumentsTool {
   }
 
   // ─── Private helpers ────────────────────────────────────────────────────────
+
+  /**
+   * Adaptive score filter: threshold = max(absoluteMin, topScore * 0.7).
+   * When the best result scores high, noise is filtered aggressively.
+   * When the best result is borderline, the threshold relaxes to avoid
+   * discarding everything.
+   */
+  private applyAdaptiveFilter(results: SearchResult[]): SearchResult[] {
+    if (results.length === 0) return [];
+
+    const absoluteMin = this.config.minChunkScore;
+    const topScore = results[0].score;
+    const adaptiveThreshold = Math.max(absoluteMin, topScore * 0.7);
+
+    const filtered = results.filter((r) => r.score >= adaptiveThreshold);
+
+    this.logger.log(
+      `[SOURCE_TRACE] step3: adaptive filter (topScore=${topScore.toFixed(3)}, threshold=${adaptiveThreshold.toFixed(3)}, absoluteMin=${absoluteMin}) → ${results.length} raw → ${filtered.length} passed`,
+    );
+
+    const dropped = results.filter((r) => r.score < adaptiveThreshold);
+    if (dropped.length > 0) {
+      dropped.forEach((r, i) => {
+        this.logger.log(
+          `[SOURCE_TRACE]   dropped[${i}] chunkId=${r.chunk.id} file="${r.chunk.filename}" page=${r.chunk.pageNumber} score=${r.score.toFixed(4)} (below ${adaptiveThreshold.toFixed(3)})`,
+        );
+      });
+    }
+
+    // Always return at least 1 result if the top result passes the absolute minimum
+    if (filtered.length === 0 && topScore >= absoluteMin) {
+      this.logger.log(
+        `[SOURCE_TRACE] step3: adaptive filter dropped all — keeping top result (score=${topScore.toFixed(4)})`,
+      );
+      return [results[0]];
+    }
+
+    return filtered;
+  }
 
   /**
    * Extracts the 1–2 sentences from a chunk that best overlap with the query terms.

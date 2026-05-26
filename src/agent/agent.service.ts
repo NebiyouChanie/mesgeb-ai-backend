@@ -8,6 +8,7 @@ import { DocumentService } from '../documents/document.service';
 import { ChatHistoryService } from '../chat/chat-history.service';
 import { ConversationSummarizerService } from '../chat/conversation-summarizer.service';
 import { LangfuseService, LangfuseTrace } from '../shared/langfuse/langfuse.service';
+import { FaithfulnessCheckerService } from '../shared/faithfulness/faithfulness-checker.service';
 import type { AuthInfo } from '../auth/auth.types';
 import { AgentGraphBuilder } from './graph/graph';
 import {
@@ -36,6 +37,7 @@ export class AgentService {
     private readonly historyService: ChatHistoryService,
     private readonly summarizer: ConversationSummarizerService,
     private readonly langfuseService: LangfuseService,
+    private readonly faithfulnessChecker: FaithfulnessCheckerService,
   ) {}
 
   async chat(question: string, auth: AuthInfo, sessionId?: string, docId?: string): Promise<ChatResult> {
@@ -83,6 +85,9 @@ export class AgentService {
       registry,
       sourcesThisTurn,
     );
+
+    // Fire-and-forget faithfulness check — does not block the response
+    this.faithfulnessChecker.checkAsync(question, answer, citedSources, syncTrace?.id);
 
     await this.historyService.saveMessage(resolvedSessionId, 'human', question);
     if (isNewSession) {
@@ -196,6 +201,9 @@ export class AgentService {
         sourcesThisTurn,
         streamedAnswer,
       );
+
+      // Fire-and-forget faithfulness check — does not block the stream
+      this.faithfulnessChecker.checkAsync(question, answer, citedSources, trace?.id);
 
       subject.next({
         data: JSON.stringify({ type: 'sources', data: citedSources, unverified }),

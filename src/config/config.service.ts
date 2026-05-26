@@ -158,6 +158,15 @@ export class AppConfigService {
     return parseInt(process.env.TOP_N_TO_LLM ?? '8', 10);
   }
 
+  // ─── Faithfulness checker ─────────────────────────────────────────────────
+  get faithfulnessCheckEnabled(): boolean {
+    return process.env.FAITHFULNESS_CHECK_ENABLED?.toLowerCase() === 'true';
+  }
+
+  get faithfulnessModel(): string {
+    return process.env.FAITHFULNESS_MODEL ?? 'gemini-2.5-flash';
+  }
+
   // ─── Langfuse ──────────────────────────────────────────────────────────────
   get langfuse() {
     return {
