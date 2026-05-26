@@ -4,6 +4,7 @@ import { IngestionController } from './ingestion.controller';
 import { IngestionService } from './ingestion.service';
 import { IngestionWorkerService } from './ingestion-worker.service';
 import { CleanerService } from './cleaner.service';
+import { FidelCorrectionService } from './fidel-correction.service';
 import { ChunkerService } from './chunker.service';
 import { EmbedderService } from './embedder.service';
 import { ExtractorFactory } from './extractor/extractor.factory';
@@ -31,6 +32,7 @@ import { HitlModule } from '../hitl/hitl.module';
     IngestionService,
     IngestionWorkerService,
     CleanerService,
+    FidelCorrectionService,
     ChunkerService,
     EmbedderService,
     ExtractorFactory,

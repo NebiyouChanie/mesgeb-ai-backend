@@ -4,6 +4,7 @@ import * as fs from 'fs';
 import { v4 as uuidv4 } from 'uuid';
 import { ExtractorFactory } from './extractor/extractor.factory';
 import { CleanerService } from './cleaner.service';
+import { FidelCorrectionService } from './fidel-correction.service';
 import { ChunkerService } from './chunker.service';
 import { EmbedderService } from './embedder.service';
 import { WeaviateService } from '../vectorstore/weaviate.service';
@@ -32,6 +33,7 @@ export class IngestionService {
   constructor(
     private readonly extractorFactory: ExtractorFactory,
     private readonly cleaner: CleanerService,
+    private readonly fidelCorrection: FidelCorrectionService,
     private readonly chunker: ChunkerService,
     private readonly embedder: EmbedderService,
     private readonly weaviate: WeaviateService,
@@ -64,6 +66,29 @@ export class IngestionService {
     ingestionMethod: 'auto' | 'vlm' = 'auto',
   ): Promise<IngestResult> {
     return this.ingestToDocId(documentId, filePath, originalFilename, onProgress, ingestionMethod);
+  }
+
+  /**
+   * After correcting the full joined text, split it back into per-page content.
+   * Fidel correction is a 1:1 char substitution so character counts are
+   * identical — we slice the corrected text at the same offsets as the originals.
+   */
+  private redistributeCorrection(
+    pages: { pageNumber: number; content: string }[],
+    correctedText: string,
+  ): { pageNumber: number; content: string }[] {
+    const result: { pageNumber: number; content: string }[] = [];
+    let offset = 0;
+    for (const page of pages) {
+      // +1 for the '\n' separator used in join('\n')
+      const len = page.content.length;
+      result.push({
+        pageNumber: page.pageNumber,
+        content: correctedText.slice(offset, offset + len),
+      });
+      offset += len + 1; // +1 for '\n' separator
+    }
+    return result;
   }
 
   private getMimeType(filePath: string): string {
@@ -111,8 +136,16 @@ export class IngestionService {
       onProgress?.(progress, message);
     };
 
+    // Apply Fidel correction for Power Geez shifted PDFs (auto-detected + validated)
+    const fullRawText = pages.map((p) => p.content).join('\n');
+    const correctedText = this.fidelCorrection.correctIfNeeded(fullRawText);
+    const correctedPages =
+      correctedText !== fullRawText
+        ? this.redistributeCorrection(pages, correctedText)
+        : pages;
+
     report(20, 'Cleaning text');
-    const cleanedPages = pages
+    const cleanedPages = correctedPages
       .map((page) => ({
         pageNumber: page.pageNumber,
         content: this.cleaner.clean(page.content),
@@ -182,8 +215,16 @@ export class IngestionService {
     const extractor = await this.extractorFactory.getExtractor(filePath, mimeType, ingestionMethod);
     const rawPages = await extractor.extract(filePath, mimeType);
 
+    // Apply Fidel correction for Power Geez shifted PDFs (auto-detected + validated)
+    const fullRawText = rawPages.map((p) => p.content).join('\n');
+    const correctedText = this.fidelCorrection.correctIfNeeded(fullRawText);
+    const extractedPages =
+      correctedText !== fullRawText
+        ? this.redistributeCorrection(rawPages, correctedText)
+        : rawPages;
+
     report(20, 'Cleaning text');
-    const cleanedPages = rawPages
+    const cleanedPages = extractedPages
       .map((page) => ({
         pageNumber: page.pageNumber,
         content: this.cleaner.clean(page.content),
