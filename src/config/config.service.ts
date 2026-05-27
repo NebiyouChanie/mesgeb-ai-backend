@@ -1,7 +1,59 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
+import { z } from 'zod';
+
+/**
+ * Validates required environment variables at module load time — before
+ * NestFactory.create() tries to connect to MySQL/Weaviate/etc.
+ *
+ * Same pattern as murr-integration-platform: top-level Joi.assert().
+ * If any required var is missing, the process crashes immediately with
+ * a clear message listing every problem, instead of a cryptic DB error.
+ */
+const envSchema = z.object({
+  // Database (required)
+  DB_HOST:     z.string().min(1, 'DB_HOST is required'),
+  DB_USER:     z.string().min(1, 'DB_USER is required'),
+  DB_PASSWORD: z.string().min(1, 'DB_PASSWORD is required'),
+  DB_NAME:     z.string().min(1, 'DB_NAME is required'),
+
+  // Weaviate (required)
+  WEAVIATE_HOST: z.string().min(1, 'WEAVIATE_HOST is required'),
+
+  // Auth (optional for local dev without Clerk)
+  CLERK_SECRET_KEY:      z.string().min(1).optional(),
+  CLERK_PUBLISHABLE_KEY: z.string().min(1).optional(),
+
+  // LLM providers (at least one checked below)
+  GOOGLE_API_KEY:    z.string().optional(),
+  OPENAI_API_KEY:    z.string().optional(),
+  ANTHROPIC_API_KEY: z.string().optional(),
+  DEEPSEEK_API_KEY:  z.string().optional(),
+  OLLAMA_BASE_URL:   z.string().optional(),
+});
+
+const envResult = envSchema.safeParse(process.env);
+if (!envResult.success) {
+  const missing = envResult.error.issues
+    .map((i) => `  - ${i.path.join('.')}: ${i.message}`)
+    .join('\n');
+  throw new Error(`Environment validation failed:\n${missing}`);
+}
+if (
+  !envResult.data.GOOGLE_API_KEY &&
+  !envResult.data.OPENAI_API_KEY &&
+  !envResult.data.ANTHROPIC_API_KEY &&
+  !envResult.data.DEEPSEEK_API_KEY &&
+  !envResult.data.OLLAMA_BASE_URL
+) {
+  throw new Error(
+    'No LLM provider configured. Set at least one of: ' +
+    'GOOGLE_API_KEY, OPENAI_API_KEY, ANTHROPIC_API_KEY, DEEPSEEK_API_KEY, or OLLAMA_BASE_URL',
+  );
+}
 
 @Injectable()
 export class AppConfigService {
+  private readonly logger = new Logger(AppConfigService.name);
   // ─── LLM ───────────────────────────────────────────────────────────────────
   get googleApiKey(): string | undefined {
     return process.env.GOOGLE_API_KEY;
@@ -187,21 +239,12 @@ export class AppConfigService {
   }
 
   // ─── Validation ────────────────────────────────────────────────────────────
+
   /**
-   * Call this on startup to fail fast if required config is missing.
+   * Kept for backwards compatibility with main.ts — actual validation
+   * happens at module load time (top-level zod check above).
    */
   validate(): void {
-    const hasAnyLlmKey =
-      this.googleApiKey ||
-      this.openaiApiKey ||
-      this.anthropicApiKey ||
-      this.ollamaBaseUrl;
-
-    if (!hasAnyLlmKey) {
-      throw new Error(
-        'No LLM provider configured. Set at least one of: ' +
-        'GOOGLE_API_KEY, OPENAI_API_KEY, ANTHROPIC_API_KEY, or OLLAMA_BASE_URL',
-      );
-    }
+    this.logger.log('Environment validation passed');
   }
 }
