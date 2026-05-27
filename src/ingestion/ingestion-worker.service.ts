@@ -4,6 +4,7 @@ import { DocumentService } from '../documents/document.service';
 import { FileService } from '../files/file.service';
 import { IngestionService } from './ingestion.service';
 import { LangchainService } from '../shared/llm/langchain.service';
+import { LangfuseService } from '../shared/langfuse/langfuse.service';
 import { HitlService } from '../hitl/hitl.service';
 
 @Injectable()
@@ -17,6 +18,7 @@ export class IngestionWorkerService implements OnModuleInit, OnApplicationShutdo
     private readonly fileService: FileService,
     private readonly ingestionService: IngestionService,
     private readonly langchain: LangchainService,
+    private readonly langfuseService: LangfuseService,
     @Inject(forwardRef(() => HitlService))
     private readonly hitlService: HitlService,
   ) {}
@@ -85,19 +87,25 @@ export class IngestionWorkerService implements OnModuleInit, OnApplicationShutdo
    * Public so HitlController can also trigger this after HITL confirm.
    */
   autoAnalyzeAsync(docId: string, textPreview: string): void {
+    const trace = this.langfuseService.createIngestionTrace(docId, 'auto-analysis');
+    const handler = this.langfuseService.getCallbackHandler(trace, 'auto-analyze');
+
     const llm = this.langchain.getDefaultModel();
     llm
-      .invoke([
-        new SystemMessage(
-          'You are a document analysis assistant. Given a document excerpt, return a JSON object with:\n' +
-          '- "tags": array of 3–5 concise lowercase tags (single words or hyphenated phrases)\n' +
-          '- "description": one clear sentence summarising what the document is about\n' +
-          '- "documentType": one of letter|contract|report|invoice|memo|proposal|policy|cv|other\n' +
-          '- "detectedLanguage": language code(s) of the document text, e.g. "en", "am", "fr", "am+en" for mixed\n\n' +
-          'Return ONLY valid JSON. No markdown fences, no explanation.',
-        ),
-        new HumanMessage(textPreview),
-      ])
+      .invoke(
+        [
+          new SystemMessage(
+            'You are a document analysis assistant. Given a document excerpt, return a JSON object with:\n' +
+            '- "tags": array of 3–5 concise lowercase tags (single words or hyphenated phrases)\n' +
+            '- "description": one clear sentence summarising what the document is about\n' +
+            '- "documentType": one of letter|contract|report|invoice|memo|proposal|policy|cv|other\n' +
+            '- "detectedLanguage": language code(s) of the document text, e.g. "en", "am", "fr", "am+en" for mixed\n\n' +
+            'Return ONLY valid JSON. No markdown fences, no explanation.',
+          ),
+          new HumanMessage(textPreview),
+        ],
+        { callbacks: [handler] },
+      )
       .then((response) => {
         const raw = typeof response.content === 'string' ? response.content : '';
         const match = raw.match(/\{[\s\S]*\}/);
@@ -147,6 +155,7 @@ export class IngestionWorkerService implements OnModuleInit, OnApplicationShutdo
       })
       .catch((err: Error) =>
         this.logger.warn(`Auto-analysis failed for ${docId}: ${err.message}`),
-      );
+      )
+      .finally(() => this.langfuseService.flush());
   }
 }

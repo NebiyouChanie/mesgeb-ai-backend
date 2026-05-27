@@ -44,6 +44,18 @@ export class LangfuseService implements OnModuleDestroy {
   }
 
   /**
+   * Creates a top-level trace for an ingestion pipeline operation
+   * (auto-analysis, embedding, etc.). Separate from chat traces.
+   */
+  createIngestionTrace(docId: string, operation: string): LangfuseTrace {
+    return this.client.trace({
+      id:       `ingest-${docId}-${Date.now()}`,
+      name:     `ingestion:${operation}`,
+      metadata: { docId, operation },
+    });
+  }
+
+  /**
    * Returns a LangChain CallbackHandler that automatically traces an LLM call
    * (prompt, response, token counts, latency) as a child span of the trace.
    */
