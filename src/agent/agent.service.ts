@@ -1,4 +1,4 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException, OnApplicationShutdown } from '@nestjs/common';
 import { MessageEvent } from '@nestjs/common';
 import { Subject, Observable } from 'rxjs';
 import { AIMessage, HumanMessage, BaseMessage } from '@langchain/core/messages';
@@ -26,7 +26,7 @@ export interface ChatResult {
 }
 
 @Injectable()
-export class AgentService {
+export class AgentService implements OnApplicationShutdown {
   private readonly logger = new Logger(AgentService.name);
   private readonly streams = new Map<string, Subject<MessageEvent>>();
 
@@ -39,6 +39,18 @@ export class AgentService {
     private readonly langfuseService: LangfuseService,
     private readonly faithfulnessChecker: FaithfulnessCheckerService,
   ) {}
+
+  onApplicationShutdown(): void {
+    const count = this.streams.size;
+    for (const [, subject] of this.streams) {
+      subject.next({ data: JSON.stringify({ type: 'error', message: 'Server shutting down' }) });
+      subject.complete();
+    }
+    this.streams.clear();
+    if (count > 0) {
+      this.logger.log(`Drained ${count} active SSE stream(s)`);
+    }
+  }
 
   async chat(question: string, auth: AuthInfo, sessionId?: string, docId?: string): Promise<ChatResult> {
     this.logger.log(`Processing question: "${question}" for user: ${auth.userId}`);

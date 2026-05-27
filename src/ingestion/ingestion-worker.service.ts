@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger, OnModuleInit, forwardRef } from '@nestjs/common';
+import { Inject, Injectable, Logger, OnModuleInit, OnApplicationShutdown, forwardRef } from '@nestjs/common';
 import { SystemMessage, HumanMessage } from '@langchain/core/messages';
 import { DocumentService } from '../documents/document.service';
 import { FileService } from '../files/file.service';
@@ -7,8 +7,9 @@ import { LangchainService } from '../shared/llm/langchain.service';
 import { HitlService } from '../hitl/hitl.service';
 
 @Injectable()
-export class IngestionWorkerService implements OnModuleInit {
+export class IngestionWorkerService implements OnModuleInit, OnApplicationShutdown {
   private readonly logger = new Logger(IngestionWorkerService.name);
+  private pollTimer: ReturnType<typeof setInterval>;
 
   constructor(
     @Inject(forwardRef(() => DocumentService))
@@ -21,7 +22,12 @@ export class IngestionWorkerService implements OnModuleInit {
   ) {}
 
   onModuleInit(): void {
-    setInterval(() => this.processNextPendingDocument(), 5_000);
+    this.pollTimer = setInterval(() => this.processNextPendingDocument(), 5_000);
+  }
+
+  onApplicationShutdown(): void {
+    clearInterval(this.pollTimer);
+    this.logger.log('Ingestion worker stopped');
   }
 
   private async processNextPendingDocument(): Promise<void> {

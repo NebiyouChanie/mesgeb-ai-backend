@@ -9,6 +9,10 @@ import * as path from 'path';
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
 
+  // Enable NestJS shutdown hooks — triggers OnModuleDestroy / OnApplicationShutdown
+  // on SIGTERM and SIGINT so services can flush buffers and drain queues.
+  app.enableShutdownHooks();
+
   app.useGlobalPipes(
     new ValidationPipe({
       whitelist: true,
@@ -31,6 +35,16 @@ async function bootstrap() {
 
   await app.listen(3000);
   console.log('Knowledge MVP running on http://localhost:3000');
+
+  // Hard timeout: if graceful shutdown takes > 30s, force exit.
+  const forceExit = () => {
+    setTimeout(() => {
+      console.error('Graceful shutdown timed out — forcing exit');
+      process.exit(1);
+    }, 30_000).unref();
+  };
+  process.on('SIGTERM', forceExit);
+  process.on('SIGINT', forceExit);
 }
 
 bootstrap();
