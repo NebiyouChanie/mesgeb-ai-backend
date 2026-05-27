@@ -1,6 +1,10 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { z } from 'zod';
 
+// Load .env before validation — NestJS ConfigModule hasn't run yet at import time.
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+require('dotenv').config();
+
 /**
  * Validates required environment variables at module load time — before
  * NestFactory.create() tries to connect to MySQL/Weaviate/etc.
