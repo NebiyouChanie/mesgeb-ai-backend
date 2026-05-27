@@ -54,6 +54,12 @@ export class WeaviateService implements OnModuleInit {
     this.logger.log('Weaviate connected and schema ready');
   }
 
+  /** Lightweight connectivity check — used by the health endpoint. */
+  async ping(): Promise<boolean> {
+    await this.client.misc.metaGetter().do();
+    return true;
+  }
+
   // ─── Schema ──────────────────────────────────────────────────────────────────
 
   private async ensureCollections(): Promise<void> {

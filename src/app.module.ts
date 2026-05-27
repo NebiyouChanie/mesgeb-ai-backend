@@ -10,6 +10,7 @@ import { DocumentsModule } from './documents/documents.module';
 import { ChatModule } from './chat/chat.module';
 import { AuthModule } from './auth/auth.module';
 import { AuthMiddleware } from './auth/auth.middleware';
+import { HealthzController } from './healthz.controller';
 import { DocumentEntity } from './documents/entities/document.entity';
 import { DocumentFolderEntity } from './documents/entities/document-folder.entity';
 import { ChatSessionEntity } from './chat/entities/chat-session.entity';
@@ -56,6 +57,7 @@ import { TranscriptionModule } from './transcription/transcription.module';
     QueryModule,
     TranscriptionModule,
   ],
+  controllers: [HealthzController],
 })
 export class AppModule implements NestModule {
   configure(consumer: MiddlewareConsumer) {
