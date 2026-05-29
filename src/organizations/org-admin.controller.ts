@@ -67,4 +67,9 @@ export class OrgAdminController {
   async getStats(@GetAuth() auth: AuthInfo) {
     return this.orgAdminService.getOrgStats(auth.orgId!);
   }
+
+  @Get('usage')
+  async getUsage(@GetAuth() auth: AuthInfo) {
+    return this.orgAdminService.getOrgUsage(auth.orgId!);
+  }
 }

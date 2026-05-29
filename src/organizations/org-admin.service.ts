@@ -27,6 +27,27 @@ export interface OrgStatsDto {
   maxStorageBytes: number;
 }
 
+export interface UsageByUserDto {
+  userId: string;
+  documentCount: number;
+  storageBytes: number;
+}
+
+export interface DocsByStatusDto {
+  status: string;
+  count: number;
+}
+
+export interface OrgUsageDto {
+  storageUsedBytes: number;
+  maxStorageBytes: number;
+  documentCount: number;
+  totalChunks: number;
+  totalEmbeddingTokens: number;
+  byUser: UsageByUserDto[];
+  byStatus: DocsByStatusDto[];
+}
+
 // ─── Service ────────────────────────────────────────────────────────────────
 
 @Injectable()
@@ -142,6 +163,60 @@ export class OrgAdminService {
       documentCount,
       storageUsedBytes: Number(org?.storageUsedBytes ?? 0),
       maxStorageBytes: Number(org?.maxStorageBytes ?? 0),
+    };
+  }
+
+  // ─── Usage ──────────────────────────────────────────────────────────────
+
+  async getOrgUsage(orgId: string): Promise<OrgUsageDto> {
+    const org = await this.orgRepo.findOne({ where: { clerkOrgId: orgId } });
+
+    // Aggregate totals
+    const totals = await this.docRepo
+      .createQueryBuilder('d')
+      .select('COUNT(*)', 'docCount')
+      .addSelect('COALESCE(SUM(d.chunkCount), 0)', 'totalChunks')
+      .addSelect('COALESCE(SUM(d.embeddingTokensUsed), 0)', 'totalTokens')
+      .where('d.orgId = :orgId', { orgId })
+      .getRawOne();
+
+    // Storage by user (join files to get fileSize)
+    const byUserRaw: { userId: string; docCount: string; storageBytes: string }[] =
+      await this.docRepo
+        .createQueryBuilder('d')
+        .innerJoin(FileEntity, 'f', 'f.id = d.fileId')
+        .select('d.userId', 'userId')
+        .addSelect('COUNT(*)', 'docCount')
+        .addSelect('COALESCE(SUM(f.fileSize), 0)', 'storageBytes')
+        .where('d.orgId = :orgId', { orgId })
+        .groupBy('d.userId')
+        .orderBy('storageBytes', 'DESC')
+        .getRawMany();
+
+    // Documents by ingestion status
+    const byStatusRaw: { status: string; count: string }[] = await this.docRepo
+      .createQueryBuilder('d')
+      .select('d.ingestionStatus', 'status')
+      .addSelect('COUNT(*)', 'count')
+      .where('d.orgId = :orgId', { orgId })
+      .groupBy('d.ingestionStatus')
+      .getRawMany();
+
+    return {
+      storageUsedBytes: Number(org?.storageUsedBytes ?? 0),
+      maxStorageBytes: Number(org?.maxStorageBytes ?? 0),
+      documentCount: parseInt(totals.docCount, 10) || 0,
+      totalChunks: parseInt(totals.totalChunks, 10) || 0,
+      totalEmbeddingTokens: parseInt(totals.totalTokens, 10) || 0,
+      byUser: byUserRaw.map((r) => ({
+        userId: r.userId,
+        documentCount: parseInt(r.docCount, 10) || 0,
+        storageBytes: parseInt(r.storageBytes, 10) || 0,
+      })),
+      byStatus: byStatusRaw.map((r) => ({
+        status: r.status,
+        count: parseInt(r.count, 10) || 0,
+      })),
     };
   }
 }
