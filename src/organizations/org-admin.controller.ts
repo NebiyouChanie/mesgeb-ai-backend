@@ -1,0 +1,70 @@
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  Patch,
+  Post,
+} from '@nestjs/common';
+import { GetAuth } from '../auth/get-auth.decorator';
+import { RequirePermission } from '../auth/require-permission.decorator';
+import { Permission } from '../auth/permissions';
+import type { AuthInfo } from '../auth/auth.types';
+import { OrgAdminService } from './org-admin.service';
+import { OrgRole } from './entities/org-member.entity';
+
+@RequirePermission(Permission.MANAGE_ORG)
+@Controller('org-admin')
+export class OrgAdminController {
+  constructor(private readonly orgAdminService: OrgAdminService) {}
+
+  // ─── Members ────────────────────────────────────────────────────────────
+
+  @Get('members')
+  async listMembers(@GetAuth() auth: AuthInfo) {
+    return this.orgAdminService.listMembers(auth.orgId!);
+  }
+
+  @Post('members')
+  async addMember(
+    @GetAuth() auth: AuthInfo,
+    @Body() body: { userId: string; role?: OrgRole },
+  ) {
+    return this.orgAdminService.addMember(
+      auth.orgId!,
+      body.userId,
+      body.role ?? OrgRole.MEMBER,
+    );
+  }
+
+  @Patch('members/:memberId/role')
+  async updateRole(
+    @GetAuth() auth: AuthInfo,
+    @Param('memberId') memberId: string,
+    @Body() body: { role: OrgRole },
+  ) {
+    return this.orgAdminService.updateMemberRole(
+      auth.orgId!,
+      memberId,
+      body.role,
+      auth.userId,
+    );
+  }
+
+  @Delete('members/:memberId')
+  async removeMember(
+    @GetAuth() auth: AuthInfo,
+    @Param('memberId') memberId: string,
+  ) {
+    await this.orgAdminService.removeMember(auth.orgId!, memberId, auth.userId);
+    return { success: true };
+  }
+
+  // ─── Stats ──────────────────────────────────────────────────────────────
+
+  @Get('stats')
+  async getStats(@GetAuth() auth: AuthInfo) {
+    return this.orgAdminService.getOrgStats(auth.orgId!);
+  }
+}

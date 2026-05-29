@@ -1,0 +1,147 @@
+import {
+  BadRequestException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
+import { OrgMemberEntity, OrgRole } from './entities/org-member.entity';
+import { OrganizationEntity } from './entities/organization.entity';
+import { DocumentEntity } from '../documents/entities/document.entity';
+import { FileEntity } from '../files/entities/file.entity';
+
+// ─── DTOs ───────────────────────────────────────────────────────────────────
+
+export interface MemberDto {
+  id: string;
+  userId: string;
+  role: OrgRole;
+  joinedAt: Date;
+}
+
+export interface OrgStatsDto {
+  memberCount: number;
+  documentCount: number;
+  storageUsedBytes: number;
+  maxStorageBytes: number;
+}
+
+// ─── Service ────────────────────────────────────────────────────────────────
+
+@Injectable()
+export class OrgAdminService {
+  private readonly logger = new Logger(OrgAdminService.name);
+
+  constructor(
+    @InjectRepository(OrgMemberEntity)
+    private readonly memberRepo: Repository<OrgMemberEntity>,
+    @InjectRepository(OrganizationEntity)
+    private readonly orgRepo: Repository<OrganizationEntity>,
+    @InjectRepository(DocumentEntity)
+    private readonly docRepo: Repository<DocumentEntity>,
+    @InjectRepository(FileEntity)
+    private readonly fileRepo: Repository<FileEntity>,
+  ) {}
+
+  // ─── Members ────────────────────────────────────────────────────────────
+
+  async listMembers(orgId: string): Promise<MemberDto[]> {
+    const members = await this.memberRepo.find({
+      where: { orgId },
+      order: { joinedAt: 'ASC' },
+    });
+    return members.map((m) => ({
+      id: m.id,
+      userId: m.userId,
+      role: m.role,
+      joinedAt: m.joinedAt,
+    }));
+  }
+
+  async addMember(orgId: string, userId: string, role: OrgRole): Promise<MemberDto> {
+    const existing = await this.memberRepo.findOne({ where: { orgId, userId } });
+    if (existing) {
+      throw new BadRequestException('User is already a member of this organization');
+    }
+
+    const member = this.memberRepo.create({ orgId, userId, role });
+    const saved = await this.memberRepo.save(member);
+    this.logger.log(`Added member ${userId} to org ${orgId} as ${role}`);
+
+    return { id: saved.id, userId: saved.userId, role: saved.role, joinedAt: saved.joinedAt };
+  }
+
+  async updateMemberRole(
+    orgId: string,
+    memberId: string,
+    newRole: OrgRole,
+    requestingUserId: string,
+  ): Promise<MemberDto> {
+    const member = await this.memberRepo.findOne({ where: { id: memberId, orgId } });
+    if (!member) {
+      throw new NotFoundException('Member not found in this organization');
+    }
+
+    // Prevent admin from demoting themselves (would lock out the org)
+    if (member.userId === requestingUserId && newRole !== OrgRole.ADMIN) {
+      const adminCount = await this.memberRepo.count({
+        where: { orgId, role: OrgRole.ADMIN },
+      });
+      if (adminCount <= 1) {
+        throw new BadRequestException(
+          'Cannot demote yourself — you are the only admin. Promote another member first.',
+        );
+      }
+    }
+
+    member.role = newRole;
+    const saved = await this.memberRepo.save(member);
+    this.logger.log(`Updated member ${member.userId} role to ${newRole} in org ${orgId}`);
+
+    return { id: saved.id, userId: saved.userId, role: saved.role, joinedAt: saved.joinedAt };
+  }
+
+  async removeMember(
+    orgId: string,
+    memberId: string,
+    requestingUserId: string,
+  ): Promise<void> {
+    const member = await this.memberRepo.findOne({ where: { id: memberId, orgId } });
+    if (!member) {
+      throw new NotFoundException('Member not found in this organization');
+    }
+
+    // Prevent removing yourself if you're the last admin
+    if (member.userId === requestingUserId) {
+      const adminCount = await this.memberRepo.count({
+        where: { orgId, role: OrgRole.ADMIN },
+      });
+      if (adminCount <= 1 && member.role === OrgRole.ADMIN) {
+        throw new BadRequestException(
+          'Cannot remove yourself — you are the only admin.',
+        );
+      }
+    }
+
+    await this.memberRepo.remove(member);
+    this.logger.log(`Removed member ${member.userId} from org ${orgId}`);
+  }
+
+  // ─── Stats ──────────────────────────────────────────────────────────────
+
+  async getOrgStats(orgId: string): Promise<OrgStatsDto> {
+    const [memberCount, documentCount, org] = await Promise.all([
+      this.memberRepo.count({ where: { orgId } }),
+      this.docRepo.count({ where: { orgId } }),
+      this.orgRepo.findOne({ where: { clerkOrgId: orgId } }),
+    ]);
+
+    return {
+      memberCount,
+      documentCount,
+      storageUsedBytes: Number(org?.storageUsedBytes ?? 0),
+      maxStorageBytes: Number(org?.maxStorageBytes ?? 0),
+    };
+  }
+}
