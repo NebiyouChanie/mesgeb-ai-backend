@@ -72,4 +72,24 @@ export class OrgAdminController {
   async getUsage(@GetAuth() auth: AuthInfo) {
     return this.orgAdminService.getOrgUsage(auth.orgId!);
   }
+
+  // ─── Settings ──────────────────────────────────────────────────────────
+
+  @Get('settings')
+  async getSettings(@GetAuth() auth: AuthInfo) {
+    return this.orgAdminService.getSettings(auth.orgId!);
+  }
+
+  @Patch('settings')
+  async updateSettings(
+    @GetAuth() auth: AuthInfo,
+    @Body() body: {
+      name?: string;
+      defaultIsPublic?: boolean;
+      defaultAllowedRoles?: string[];
+      defaultIngestionMethod?: 'auto' | 'vlm';
+    },
+  ) {
+    return this.orgAdminService.updateSettings(auth.orgId!, body);
+  }
 }

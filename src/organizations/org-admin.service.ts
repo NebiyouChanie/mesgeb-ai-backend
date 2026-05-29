@@ -38,6 +38,20 @@ export interface DocsByStatusDto {
   count: number;
 }
 
+export interface OrgSettingsDto {
+  name: string;
+  defaultIsPublic: boolean;
+  defaultAllowedRoles: string[];
+  defaultIngestionMethod: 'auto' | 'vlm';
+}
+
+export interface UpdateOrgSettingsDto {
+  name?: string;
+  defaultIsPublic?: boolean;
+  defaultAllowedRoles?: string[];
+  defaultIngestionMethod?: 'auto' | 'vlm';
+}
+
 export interface OrgUsageDto {
   storageUsedBytes: number;
   maxStorageBytes: number;
@@ -217,6 +231,43 @@ export class OrgAdminService {
         status: r.status,
         count: parseInt(r.count, 10) || 0,
       })),
+    };
+  }
+
+  // ─── Settings ─────────────────────────────────────────────────────────
+
+  async getSettings(orgId: string): Promise<OrgSettingsDto> {
+    const org = await this.orgRepo.findOne({ where: { clerkOrgId: orgId } });
+    if (!org) {
+      throw new NotFoundException('Organization not found');
+    }
+    return {
+      name: org.name,
+      defaultIsPublic: org.defaultIsPublic,
+      defaultAllowedRoles: org.defaultAllowedRoles ?? [],
+      defaultIngestionMethod: org.defaultIngestionMethod,
+    };
+  }
+
+  async updateSettings(orgId: string, patch: UpdateOrgSettingsDto): Promise<OrgSettingsDto> {
+    const org = await this.orgRepo.findOne({ where: { clerkOrgId: orgId } });
+    if (!org) {
+      throw new NotFoundException('Organization not found');
+    }
+
+    if (patch.name !== undefined) org.name = patch.name;
+    if (patch.defaultIsPublic !== undefined) org.defaultIsPublic = patch.defaultIsPublic;
+    if (patch.defaultAllowedRoles !== undefined) org.defaultAllowedRoles = patch.defaultAllowedRoles;
+    if (patch.defaultIngestionMethod !== undefined) org.defaultIngestionMethod = patch.defaultIngestionMethod;
+
+    const saved = await this.orgRepo.save(org);
+    this.logger.log(`Updated settings for org ${orgId}`);
+
+    return {
+      name: saved.name,
+      defaultIsPublic: saved.defaultIsPublic,
+      defaultAllowedRoles: saved.defaultAllowedRoles ?? [],
+      defaultIngestionMethod: saved.defaultIngestionMethod,
     };
   }
 }

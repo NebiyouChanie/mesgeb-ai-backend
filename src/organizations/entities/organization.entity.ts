@@ -28,6 +28,20 @@ export class OrganizationEntity {
   @Column({ default: true })
   isActive: boolean;
 
+  // ─── Org-level defaults ───────────────────────────────────────────────
+
+  /** Default visibility for newly uploaded documents. */
+  @Column({ default: false })
+  defaultIsPublic: boolean;
+
+  /** Default allowed roles for new uploads (JSON array). */
+  @Column({ type: 'json', nullable: true })
+  defaultAllowedRoles: string[] | null;
+
+  /** Default ingestion method: 'auto' or 'vlm'. */
+  @Column({ type: 'varchar', length: 10, default: 'auto' })
+  defaultIngestionMethod: 'auto' | 'vlm';
+
   @CreateDateColumn()
   createdAt: Date;
 
