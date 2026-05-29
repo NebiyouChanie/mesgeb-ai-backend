@@ -1,6 +1,6 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { IsNull, Repository } from 'typeorm';
 import { HitlReviewEntity } from './entities/hitl-review.entity';
 import { ExtractedPage } from '../ingestion/extractor/extractor.interface';
 import { PageCorrectionDto } from './dto/confirm-review.dto';
@@ -49,10 +49,12 @@ export class HitlService {
   async createReviewsForDocument(
     documentId: string,
     pages: ExtractedPage[],
+    orgId: string | null = null,
   ): Promise<void> {
     const records = pages.map((page) =>
       this.reviewRepo.create({
         documentId,
+        orgId,
         pageNumber: page.pageNumber,
         rawTranscription: page.content,
         status: 'pending',
@@ -67,13 +69,21 @@ export class HitlService {
   /**
    * Returns a list of document IDs that have at least one pending review page.
    */
-  async getPendingQueue(): Promise<HitlQueueItem[]> {
-    const rows = await this.reviewRepo
+  async getPendingQueue(orgId: string | null): Promise<HitlQueueItem[]> {
+    const qb = this.reviewRepo
       .createQueryBuilder('r')
       .select('r.documentId', 'documentId')
       .addSelect('COUNT(*)', 'pageCount')
       .addSelect('MIN(r.createdAt)', 'createdAt')
-      .where('r.status = :status', { status: 'pending' })
+      .where('r.status = :status', { status: 'pending' });
+
+    if (orgId) {
+      qb.andWhere('r.orgId = :orgId', { orgId });
+    } else {
+      qb.andWhere('r.orgId IS NULL');
+    }
+
+    const rows = await qb
       .groupBy('r.documentId')
       .orderBy('MIN(r.createdAt)', 'ASC')
       .getRawMany<{ documentId: string; pageCount: string; createdAt: string }>();
@@ -166,13 +176,19 @@ export class HitlService {
    *
    * Pass a documentId to export one document; omit it for the full dataset.
    */
-  async getTrainingData(documentId?: string): Promise<TrainingExample[]> {
+  async getTrainingData(orgId: string | null, documentId?: string): Promise<TrainingExample[]> {
     const qb = this.reviewRepo
       .createQueryBuilder('r')
       .where('r.status = :status', { status: 'confirmed' })
-      .andWhere('r.confirmedTranscription IS NOT NULL')
-      .orderBy('r.documentId')
-      .addOrderBy('r.pageNumber');
+      .andWhere('r.confirmedTranscription IS NOT NULL');
+
+    if (orgId) {
+      qb.andWhere('r.orgId = :orgId', { orgId });
+    } else {
+      qb.andWhere('r.orgId IS NULL');
+    }
+
+    qb.orderBy('r.documentId').addOrderBy('r.pageNumber');
 
     if (documentId) {
       qb.andWhere('r.documentId = :documentId', { documentId });

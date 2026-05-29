@@ -24,8 +24,9 @@ export class ChatRatingService {
     messageIdx: number,
     rating: boolean,
     comment?: string,
+    orgId: string | null = null,
   ): Promise<ChatRatingEntity> {
-    await this.historyService.assertSessionOwned(sessionId, userId);
+    await this.historyService.assertSessionOwned(sessionId, userId, orgId);
 
     const messages = await this.historyService.getMessagesChronological(sessionId);
     if (messageIdx < 0 || messageIdx >= messages.length) {
@@ -64,8 +65,8 @@ export class ChatRatingService {
     return row;
   }
 
-  async listRatingsForSession(userId: string, sessionId: string): Promise<ChatRatingEntity[]> {
-    await this.historyService.assertSessionOwned(sessionId, userId);
+  async listRatingsForSession(userId: string, sessionId: string, orgId: string | null = null): Promise<ChatRatingEntity[]> {
+    await this.historyService.assertSessionOwned(sessionId, userId, orgId);
     return this.ratings.find({
       where: { sessionId, userId },
       order: { messageIdx: 'ASC' },

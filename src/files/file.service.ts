@@ -23,6 +23,7 @@ export class FileService {
     originalFileName: string,
     mimeType: string,
     uploadedBy: string,
+    orgId: string | null = null,
   ): Promise<FileEntity> {
     const fileId = uuidv4();
     const { hash, size } = await this.hashAndSize(tmpPath);
@@ -30,6 +31,7 @@ export class FileService {
     const entity = this.fileRepo.create({
       id: fileId,
       uploadedBy,
+      orgId,
       originalFileName,
       fileMimeType: mimeType,
       fileSize: size,

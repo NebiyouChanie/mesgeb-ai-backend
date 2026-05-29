@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { IsNull, Repository } from 'typeorm';
 import type { AuthInfo } from '../auth/auth.types';
 import { ChatMessageEntity } from './entities/chat-message.entity';
 import { ChatSessionEntity } from './entities/chat-session.entity';
@@ -16,10 +16,14 @@ export class ChatHistoryService {
 
   async getOrCreateSession(sessionId: string | undefined, auth: AuthInfo): Promise<string> {
     if (sessionId) {
-      const session = await this.sessions.findOneBy({ id: sessionId, userId: auth.userId });
+      const session = await this.sessions.findOneBy({
+        id: sessionId,
+        userId: auth.userId,
+        orgId: auth.orgId ?? IsNull(),
+      });
       if (session) return session.id;
     }
-    const session = this.sessions.create({ userId: auth.userId });
+    const session = this.sessions.create({ userId: auth.userId, orgId: auth.orgId });
     await this.sessions.save(session);
     return session.id;
   }
@@ -43,8 +47,8 @@ export class ChatHistoryService {
     });
   }
 
-  async assertSessionOwned(sessionId: string, userId: string): Promise<void> {
-    const session = await this.sessions.findOneBy({ id: sessionId, userId });
+  async assertSessionOwned(sessionId: string, userId: string, orgId: string | null): Promise<void> {
+    const session = await this.sessions.findOneBy({ id: sessionId, userId, orgId: orgId ?? IsNull() });
     if (!session) throw new NotFoundException('Session not found');
   }
 
@@ -72,10 +76,10 @@ export class ChatHistoryService {
     return this.messages.count({ where: { sessionId } });
   }
 
-  async listSessions(userId: string): Promise<Pick<ChatSessionEntity, 'id' | 'title' | 'createdAt'>[]> {
+  async listSessions(userId: string, orgId: string | null): Promise<Pick<ChatSessionEntity, 'id' | 'title' | 'createdAt'>[]> {
     return this.sessions.find({
       select: ['id', 'title', 'createdAt'],
-      where: { userId },
+      where: { userId, orgId: orgId ?? IsNull() },
       order: { createdAt: 'DESC' },
     });
   }
@@ -84,9 +88,9 @@ export class ChatHistoryService {
     await this.sessions.update({ id: sessionId }, { title });
   }
 
-  async deleteSession(sessionId: string, userId: string): Promise<boolean> {
+  async deleteSession(sessionId: string, userId: string, orgId: string | null): Promise<boolean> {
     await this.messages.delete({ sessionId });
-    const result = await this.sessions.delete({ id: sessionId, userId });
+    const result = await this.sessions.delete({ id: sessionId, userId, orgId: orgId ?? IsNull() });
     return (result.affected ?? 0) > 0;
   }
 }

@@ -55,7 +55,7 @@ export class IngestionWorkerService implements OnModuleInit, OnApplicationShutdo
         this.logger.log(
           `Document ${doc.id} contains handwriting — routing to HITL review`,
         );
-        await this.hitlService.createReviewsForDocument(doc.id, rawPages);
+        await this.hitlService.createReviewsForDocument(doc.id, rawPages, doc.orgId);
         await this.docService.markPendingReview(doc.id);
         return; // Stop here; the HITL controller resumes ingestion after review
       }

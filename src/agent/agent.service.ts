@@ -57,7 +57,7 @@ export class AgentService implements OnApplicationShutdown {
 
     const resolvedSessionId = await this.historyService.getOrCreateSession(sessionId, auth);
     const isNewSession = (await this.historyService.countMessages(resolvedSessionId)) === 0;
-    const allowedFileIds = await this.documentService.getAccessibleFileIds(auth.role);
+    const allowedFileIds = await this.documentService.getAccessibleFileIds(auth.role, auth.orgId);
 
     const historyMessages = await this.summarizer.prepareHistory(resolvedSessionId);
 
@@ -165,7 +165,7 @@ export class AgentService implements OnApplicationShutdown {
     try {
       subject.next({ data: JSON.stringify({ type: 'start' }) });
 
-      const allowedFileIds = await this.documentService.getAccessibleFileIds(auth.role);
+      const allowedFileIds = await this.documentService.getAccessibleFileIds(auth.role, auth.orgId);
       const historyMessages = await this.summarizer.prepareHistory(sessionId);
 
       // We accumulate the streamed answer locally as a fallback for legacy

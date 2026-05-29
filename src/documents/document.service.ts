@@ -1,8 +1,13 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { v4 as uuidv4 } from 'uuid';
-import { DataSource, IsNull, Repository } from 'typeorm';
+import { DataSource, FindOperator, IsNull, Repository } from 'typeorm';
 import type { AuthInfo } from '../auth/auth.types';
+
+/** TypeORM WHERE helper: converts null to IsNull() for nullable columns. */
+function orgWhere(orgId: string | null): string | FindOperator<any> {
+  return orgId ?? IsNull();
+}
 import { DocumentEntity } from './entities/document.entity';
 import { DocumentFolderEntity } from './entities/document-folder.entity';
 import { FileService } from '../files/file.service';
@@ -47,17 +52,18 @@ export class DocumentService {
   ): Promise<DocumentEntity> {
     if (folderId) {
       const folder = await this.folderRepo.findOne({
-        where: { id: folderId, userId: auth.userId },
+        where: { id: folderId, userId: auth.userId, orgId: orgWhere(auth.orgId) },
       });
       if (!folder) throw new NotFoundException('Folder not found');
     }
 
-    const file = await this.fileService.store(tmpPath, originalFileName, mimeType, auth.userId);
+    const file = await this.fileService.store(tmpPath, originalFileName, mimeType, auth.userId, auth.orgId);
 
     const docId = uuidv4();
     const doc = this.docRepo.create({
       id: docId,
       userId: auth.userId,
+      orgId: auth.orgId,
       folderId,
       fileId: file.id,
       weaviateDocId: docId,
@@ -145,11 +151,13 @@ export class DocumentService {
 
   async listFolder(
     userId: string,
+    orgId: string | null,
     folderId?: string,
     tags?: string[],
   ): Promise<{ folders: DocumentFolderEntity[]; documents: DocumentEntity[] }> {
-    const folderWhere = folderId ? { userId, parentId: folderId } : { userId, parentId: IsNull() };
-    const docWhere = folderId ? { userId, folderId } : { userId, folderId: IsNull() };
+    const org = orgWhere(orgId);
+    const folderWhere = folderId ? { userId, orgId: org, parentId: folderId } : { userId, orgId: org, parentId: IsNull() };
+    const docWhere = folderId ? { userId, orgId: org, folderId } : { userId, orgId: org, folderId: IsNull() };
 
     const [folders, allDocs] = await Promise.all([
       this.folderRepo.find({ where: folderWhere }),
@@ -167,9 +175,9 @@ export class DocumentService {
   /**
    * Returns all unique tags used across a user's documents (for autocomplete).
    */
-  async listAllTags(userId: string): Promise<string[]> {
+  async listAllTags(userId: string, orgId: string | null): Promise<string[]> {
     const docs = await this.docRepo.find({
-      where: { userId },
+      where: { userId, orgId: orgWhere(orgId) },
       select: ['tags'],
     });
     const tagSet = new Set<string>();
@@ -181,8 +189,10 @@ export class DocumentService {
     return Array.from(tagSet).sort();
   }
 
-  async getById(docId: string, userId: string): Promise<DocumentEntity> {
-    const doc = await this.docRepo.findOne({ where: { id: docId, userId } });
+  async getById(docId: string, userId: string, orgId?: string | null): Promise<DocumentEntity> {
+    const where: Record<string, any> = { id: docId, userId };
+    if (orgId !== undefined) where.orgId = orgWhere(orgId);
+    const doc = await this.docRepo.findOne({ where });
     if (!doc) throw new NotFoundException('Document not found');
     return doc;
   }
@@ -192,12 +202,13 @@ export class DocumentService {
    * documents. Used by the download/view endpoint so citation panel links work
    * for documents the user can search but does not own.
    */
-  async getByIdAccessible(docId: string, userId: string, role: string): Promise<DocumentEntity> {
+  async getByIdAccessible(docId: string, userId: string, role: string, orgId: string | null): Promise<DocumentEntity> {
     // Try by primary id first, then by weaviateDocId (for documents ingested
     // via the legacy path where the Weaviate docId differs from the DB id).
+    const org = orgWhere(orgId);
     const doc =
-      (await this.docRepo.findOne({ where: { id: docId } })) ??
-      (await this.docRepo.findOne({ where: { weaviateDocId: docId } }));
+      (await this.docRepo.findOne({ where: { id: docId, orgId: org } })) ??
+      (await this.docRepo.findOne({ where: { weaviateDocId: docId, orgId: org } }));
     if (!doc) throw new NotFoundException('Document not found');
 
     const isOwner = doc.userId === userId;
@@ -214,20 +225,23 @@ export class DocumentService {
 
   async createFolder(
     userId: string,
+    orgId: string | null,
     folderName: string,
     parentId?: string,
   ): Promise<DocumentFolderEntity> {
     if (parentId) {
-      const parent = await this.folderRepo.findOne({ where: { id: parentId, userId } });
+      const parent = await this.folderRepo.findOne({ where: { id: parentId, userId, orgId: orgWhere(orgId) } });
       if (!parent) throw new NotFoundException('Parent folder not found');
     }
     return this.folderRepo.save(
-      this.folderRepo.create({ userId, folderName, parentId: parentId ?? null }),
+      this.folderRepo.create({ userId, orgId, folderName, parentId: parentId ?? null }),
     );
   }
 
-  async getFolderById(folderId: string, userId: string): Promise<DocumentFolderEntity> {
-    const folder = await this.folderRepo.findOne({ where: { id: folderId, userId } });
+  async getFolderById(folderId: string, userId: string, orgId?: string | null): Promise<DocumentFolderEntity> {
+    const where: Record<string, any> = { id: folderId, userId };
+    if (orgId !== undefined) where.orgId = orgWhere(orgId);
+    const folder = await this.folderRepo.findOne({ where });
     if (!folder) throw new NotFoundException('Folder not found');
     return folder;
   }
@@ -235,55 +249,59 @@ export class DocumentService {
   async updateFolder(
     folderId: string,
     userId: string,
+    orgId: string | null,
     patch: { folderName?: string },
   ): Promise<DocumentFolderEntity> {
-    const folder = await this.getFolderById(folderId, userId);
+    const folder = await this.getFolderById(folderId, userId, orgId);
     if (typeof patch.folderName === 'string' && patch.folderName.trim()) {
       folder.folderName = patch.folderName.trim();
     }
     return this.folderRepo.save(folder);
   }
 
-  async deleteFolder(folderId: string, userId: string): Promise<void> {
-    await this.getFolderById(folderId, userId);
-    await this.deleteFolderRecursive(folderId, userId);
+  async deleteFolder(folderId: string, userId: string, orgId: string | null): Promise<void> {
+    await this.getFolderById(folderId, userId, orgId);
+    await this.deleteFolderRecursive(folderId, userId, orgId);
   }
 
-  private async deleteFolderRecursive(folderId: string, userId: string): Promise<void> {
+  private async deleteFolderRecursive(folderId: string, userId: string, orgId: string | null): Promise<void> {
+    const org = orgWhere(orgId);
     const [documents, subfolders] = await Promise.all([
-      this.docRepo.find({ where: { userId, folderId } }),
-      this.folderRepo.find({ where: { userId, parentId: folderId } }),
+      this.docRepo.find({ where: { userId, orgId: org, folderId } }),
+      this.folderRepo.find({ where: { userId, orgId: org, parentId: folderId } }),
     ]);
 
     for (const doc of documents) {
       if (doc.weaviateDocId) {
         await this.weaviate.deleteByDocId(doc.weaviateDocId).catch(() => {});
       }
-      await this.docRepo.delete({ id: doc.id, userId });
+      await this.docRepo.delete({ id: doc.id, userId, orgId: org });
       await this.fileService.deleteById(doc.fileId).catch(() => {});
     }
 
     for (const subfolder of subfolders) {
-      await this.deleteFolderRecursive(subfolder.id, userId);
+      await this.deleteFolderRecursive(subfolder.id, userId, orgId);
     }
 
-    await this.folderRepo.delete({ id: folderId, userId });
+    await this.folderRepo.delete({ id: folderId, userId, orgId: org });
   }
 
-  async moveDocument(docId: string, userId: string, targetFolderId: string | null): Promise<void> {
+  async moveDocument(docId: string, userId: string, orgId: string | null, targetFolderId: string | null): Promise<void> {
+    const org = orgWhere(orgId);
     if (targetFolderId) {
-      const folder = await this.folderRepo.findOne({ where: { id: targetFolderId, userId } });
+      const folder = await this.folderRepo.findOne({ where: { id: targetFolderId, userId, orgId: org } });
       if (!folder) throw new NotFoundException('Target folder not found');
     }
-    await this.docRepo.update({ id: docId, userId }, { folderId: targetFolderId });
+    await this.docRepo.update({ id: docId, userId, orgId: org }, { folderId: targetFolderId });
   }
 
   async updateDocument(
     docId: string,
     userId: string,
+    orgId: string | null,
     patch: UpdateDocumentPatch,
   ): Promise<DocumentEntity> {
-    const doc = await this.getById(docId, userId);
+    const doc = await this.getById(docId, userId, orgId);
     if (typeof patch.docName === 'string' && patch.docName.trim()) {
       doc.docName = patch.docName.trim();
     }
@@ -373,12 +391,12 @@ export class DocumentService {
     }
   }
 
-  async deleteDocument(docId: string, userId: string): Promise<void> {
-    const doc = await this.getById(docId, userId);
+  async deleteDocument(docId: string, userId: string, orgId: string | null): Promise<void> {
+    const doc = await this.getById(docId, userId, orgId);
     if (doc.weaviateDocId) {
       await this.weaviate.deleteByDocId(doc.weaviateDocId);
     }
-    await this.docRepo.delete({ id: doc.id, userId });
+    await this.docRepo.delete({ id: doc.id, userId, orgId: orgWhere(orgId) });
     await this.fileService.deleteById(doc.fileId);
   }
 
@@ -386,9 +404,9 @@ export class DocumentService {
    * Returns weaviateDocIds of all ingested documents accessible to the given role.
    * Used by the RAG agent to filter Weaviate chunk searches.
    */
-  async getAccessibleFileIds(role: string): Promise<string[]> {
+  async getAccessibleFileIds(role: string, orgId: string | null): Promise<string[]> {
     const docs = await this.docRepo.find({
-      where: { ingestionStatus: 'ingested' },
+      where: { ingestionStatus: 'ingested', orgId: orgWhere(orgId) },
       select: ['weaviateDocId', 'isPublic', 'allowedRoles'],
     });
 
