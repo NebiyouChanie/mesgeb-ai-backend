@@ -1,4 +1,4 @@
-import { Column, CreateDateColumn, Entity, PrimaryGeneratedColumn } from 'typeorm';
+import { Column, CreateDateColumn, Entity, Index, PrimaryGeneratedColumn } from 'typeorm';
 
 @Entity('files')
 export class FileEntity {
@@ -7,6 +7,10 @@ export class FileEntity {
 
   @Column()
   uploadedBy: string;
+
+  @Column({ type: 'varchar', length: 255, nullable: true })
+  @Index()
+  orgId: string | null;
 
   @Column()
   originalFileName: string;

@@ -1,4 +1,4 @@
-import { Column, CreateDateColumn, Entity, PrimaryGeneratedColumn, UpdateDateColumn } from 'typeorm';
+import { Column, CreateDateColumn, Entity, Index, PrimaryGeneratedColumn, UpdateDateColumn } from 'typeorm';
 
 // Folders form a tree via `parentId`. There is no enforced depth limit in the DB
 // but a reasonable UI limit of 5 levels is enough.
@@ -10,6 +10,10 @@ export class DocumentFolderEntity {
 
   @Column()
   userId: string;
+
+  @Column({ type: 'varchar', length: 255, nullable: true })
+  @Index()
+  orgId: string | null;
 
   @Column({ type: 'varchar', nullable: true })
   parentId: string | null;      // null = root folder

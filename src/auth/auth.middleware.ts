@@ -35,6 +35,8 @@ export class AuthMiddleware implements NestMiddleware {
       const auth: AuthInfo = {
         userId: payload.sub,
         role: (payload as any).public_metadata?.role ?? 'member',
+        orgId: (payload as any).org_id ?? null,
+        orgRole: (payload as any).org_role ?? 'member',
       };
 
       (req as any).auth = auth;

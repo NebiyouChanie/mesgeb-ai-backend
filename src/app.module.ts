@@ -1,6 +1,7 @@
 import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { APP_GUARD } from '@nestjs/core';
 import { AppConfigModule } from './config/config.module';
 import { SharedModule } from './shared/shared.module';
 import { VectorstoreModule } from './vectorstore/vectorstore.module';
@@ -10,6 +11,8 @@ import { DocumentsModule } from './documents/documents.module';
 import { ChatModule } from './chat/chat.module';
 import { AuthModule } from './auth/auth.module';
 import { AuthMiddleware } from './auth/auth.middleware';
+import { OrgRequiredGuard } from './auth/org-required.guard';
+import { PermissionGuard } from './auth/permission.guard';
 import { HealthzController } from './healthz.controller';
 import { DocumentEntity } from './documents/entities/document.entity';
 import { DocumentFolderEntity } from './documents/entities/document-folder.entity';
@@ -22,6 +25,9 @@ import { HitlReviewEntity } from './hitl/entities/hitl-review.entity';
 import { HitlModule } from './hitl/hitl.module';
 import { QueryModule } from './query/query.module';
 import { TranscriptionModule } from './transcription/transcription.module';
+import { OrganizationsModule } from './organizations/organizations.module';
+import { OrganizationEntity } from './organizations/entities/organization.entity';
+import { OrgMemberEntity } from './organizations/entities/org-member.entity';
 
 @Module({
   imports: [
@@ -41,6 +47,8 @@ import { TranscriptionModule } from './transcription/transcription.module';
         ChatSessionEntity,
         ChatMessageEntity,
         ChatRatingEntity,
+        OrganizationEntity,
+        OrgMemberEntity,
       ],
       synchronize: true, // auto-creates tables — fine for MVP, disable in production
     }),
@@ -56,8 +64,19 @@ import { TranscriptionModule } from './transcription/transcription.module';
     HitlModule,
     QueryModule,
     TranscriptionModule,
+    OrganizationsModule,
   ],
   controllers: [HealthzController],
+  providers: [
+    {
+      provide: APP_GUARD,
+      useClass: OrgRequiredGuard,
+    },
+    {
+      provide: APP_GUARD,
+      useClass: PermissionGuard,
+    },
+  ],
 })
 export class AppModule implements NestModule {
   configure(consumer: MiddlewareConsumer) {

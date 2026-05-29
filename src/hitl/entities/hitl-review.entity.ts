@@ -2,6 +2,7 @@ import {
   Column,
   CreateDateColumn,
   Entity,
+  Index,
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from 'typeorm';
@@ -19,6 +20,10 @@ import {
 export class HitlReviewEntity {
   @PrimaryGeneratedColumn('uuid')
   id: string;
+
+  @Column({ type: 'varchar', length: 255, nullable: true })
+  @Index()
+  orgId: string | null;
 
   /** FK to documents.id — the parent document under review. */
   @Column()

@@ -1,4 +1,4 @@
-import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn } from 'typeorm';
+import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, Index } from 'typeorm';
 
 @Entity('chat_sessions')
 export class ChatSessionEntity {
@@ -7,6 +7,10 @@ export class ChatSessionEntity {
 
   @Column()
   userId: string;
+
+  @Column({ type: 'varchar', length: 255, nullable: true })
+  @Index()
+  orgId: string | null;
 
   @Column({ default: 'New Conversation' })
   title: string;

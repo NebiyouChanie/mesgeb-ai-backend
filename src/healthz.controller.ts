@@ -2,6 +2,7 @@ import { Controller, Get, HttpStatus, Res } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 
+import { OrgOptional } from './auth/org-optional.decorator';
 import { WeaviateService } from './vectorstore/weaviate.service';
 
 /** Rate-limit health checks to avoid hammering DB/Weaviate on every probe. */
@@ -18,6 +19,7 @@ interface HealthzDto {
   };
 }
 
+@OrgOptional()
 @Controller('health')
 export class HealthzController {
   private lastRun = 0;

@@ -1,4 +1,4 @@
-import { Column, CreateDateColumn, Entity, PrimaryGeneratedColumn, UpdateDateColumn } from 'typeorm';
+import { Column, CreateDateColumn, Entity, Index, PrimaryGeneratedColumn, UpdateDateColumn } from 'typeorm';
 
 // `DocumentEntity.id` is the user-facing "document ID".
 // `DocumentEntity.weaviateDocId` is the UUID stored in every Weaviate chunk.
@@ -13,6 +13,10 @@ export class DocumentEntity {
 
   @Column()
   userId: string;
+
+  @Column({ type: 'varchar', length: 255, nullable: true })
+  @Index()
+  orgId: string | null;
 
   @Column({ type: 'varchar', nullable: true })
   folderId: string | null;      // which folder it lives in (null = root)
