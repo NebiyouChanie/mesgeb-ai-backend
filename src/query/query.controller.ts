@@ -1,8 +1,11 @@
 import { Controller, Get, Query } from '@nestjs/common';
 import { GetAuth } from '../auth/get-auth.decorator';
 import type { AuthInfo } from '../auth/auth.types';
+import { RequirePermission } from '../auth/require-permission.decorator';
+import { Permission } from '../auth/permissions';
 import { QueryService } from './query.service';
 
+@RequirePermission(Permission.VIEW)
 @Controller('search')
 export class QueryController {
   constructor(private readonly queryService: QueryService) {}

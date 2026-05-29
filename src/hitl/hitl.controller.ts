@@ -15,6 +15,8 @@ import { DocumentService } from '../documents/document.service';
 import { ConfirmReviewDto } from './dto/confirm-review.dto';
 import { GetAuth } from '../auth/get-auth.decorator';
 import type { AuthInfo } from '../auth/auth.types';
+import { RequirePermission } from '../auth/require-permission.decorator';
+import { Permission } from '../auth/permissions';
 
 /**
  * REST surface for the Human-in-the-Loop (HITL) review workflow.
@@ -24,6 +26,7 @@ import type { AuthInfo } from '../auth/auth.types';
  * GET  /hitl/:documentId               — transcription + fileId for one document
  * POST /hitl/:documentId/confirm       — submit corrections and trigger ingestion
  */
+@RequirePermission(Permission.MANAGE_HITL)
 @Controller('hitl')
 export class HitlController {
   private readonly logger = new Logger(HitlController.name);
@@ -37,8 +40,8 @@ export class HitlController {
 
   /** Returns all documents that have at least one page still pending review. */
   @Get('queue')
-  async getQueue() {
-    return this.hitlService.getPendingQueue();
+  async getQueue(@GetAuth() auth: AuthInfo) {
+    return this.hitlService.getPendingQueue(auth.orgId);
   }
 
   /**
@@ -46,8 +49,8 @@ export class HitlController {
    * Optional ?documentId=<id> to filter to a single document.
    */
   @Get('training-data')
-  async getTrainingData(@Query('documentId') documentId?: string) {
-    return this.hitlService.getTrainingData(documentId);
+  async getTrainingData(@GetAuth() auth: AuthInfo, @Query('documentId') documentId?: string) {
+    return this.hitlService.getTrainingData(auth.orgId, documentId);
   }
 
   /**
@@ -61,7 +64,7 @@ export class HitlController {
     @GetAuth() auth: AuthInfo,
   ) {
     const doc = await this.documentService
-      .getById(documentId, auth.userId)
+      .getById(documentId, auth.userId, auth.orgId)
       .catch(() => {
         throw new NotFoundException(`Document ${documentId} not found`);
       });
@@ -83,7 +86,7 @@ export class HitlController {
     @GetAuth() auth: AuthInfo,
   ) {
     const doc = await this.documentService
-      .getById(documentId, auth.userId)
+      .getById(documentId, auth.userId, auth.orgId)
       .catch(() => {
         throw new NotFoundException(`Document ${documentId} not found`);
       });

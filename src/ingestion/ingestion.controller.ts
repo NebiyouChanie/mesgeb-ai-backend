@@ -16,7 +16,10 @@ import { IngestionService } from './ingestion.service';
 import { IngestResponseDto } from './dto/ingest-response.dto';
 import { GetAuth } from '../auth/get-auth.decorator';
 import type { AuthInfo } from '../auth/auth.types';
+import { RequirePermission } from '../auth/require-permission.decorator';
+import { Permission } from '../auth/permissions';
 
+@RequirePermission(Permission.UPLOAD)
 @Controller('ingest')
 export class IngestionController {
   private readonly logger = new Logger(IngestionController.name);

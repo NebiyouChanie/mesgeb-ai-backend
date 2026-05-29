@@ -17,7 +17,10 @@ import { ChatRatingService } from '../chat/chat-rating.service';
 import { RateMessageDto } from '../chat/dto/rate-message.dto';
 import { GetAuth } from '../auth/get-auth.decorator';
 import type { AuthInfo } from '../auth/auth.types';
+import { RequirePermission } from '../auth/require-permission.decorator';
+import { Permission } from '../auth/permissions';
 
+@RequirePermission(Permission.VIEW)
 @Controller('chat')
 export class AgentController {
   private readonly logger = new Logger(AgentController.name);
@@ -62,6 +65,7 @@ export class AgentController {
       messageIdx,
       body.rating,
       body.comment,
+      auth.orgId,
     );
     return {
       id: row.id,

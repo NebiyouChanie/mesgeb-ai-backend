@@ -3,7 +3,10 @@ import { ChatHistoryService } from './chat-history.service';
 import { ChatRatingService } from './chat-rating.service';
 import { GetAuth } from '../auth/get-auth.decorator';
 import type { AuthInfo } from '../auth/auth.types';
+import { RequirePermission } from '../auth/require-permission.decorator';
+import { Permission } from '../auth/permissions';
 
+@RequirePermission(Permission.VIEW)
 @Controller('sessions')
 export class ChatController {
   constructor(
@@ -13,7 +16,7 @@ export class ChatController {
 
   @Get()
   async list(@GetAuth() auth: AuthInfo) {
-    return this.historyService.listSessions(auth.userId);
+    return this.historyService.listSessions(auth.userId, auth.orgId);
   }
 
   @Get(':sessionId/messages')
@@ -24,7 +27,7 @@ export class ChatController {
   /** Current user's saved ratings for this session (for UI persistence across refresh). */
   @Get(':sessionId/ratings')
   async ratings(@Param('sessionId') sessionId: string, @GetAuth() auth: AuthInfo) {
-    const rows = await this.chatRatingService.listRatingsForSession(auth.userId, sessionId);
+    const rows = await this.chatRatingService.listRatingsForSession(auth.userId, sessionId, auth.orgId);
     return {
       ratings: rows.map((r) => ({
         messageIdx: r.messageIdx,
@@ -40,7 +43,7 @@ export class ChatController {
     @Body('title') title: string,
     @GetAuth() auth: AuthInfo,
   ) {
-    await this.historyService.assertSessionOwned(sessionId, auth.userId);
+    await this.historyService.assertSessionOwned(sessionId, auth.userId, auth.orgId);
     await this.historyService.setSessionTitle(sessionId, title);
     return { id: sessionId, title };
   }
@@ -48,7 +51,7 @@ export class ChatController {
   @Delete(':sessionId')
   @HttpCode(204)
   async delete(@Param('sessionId') sessionId: string, @GetAuth() auth: AuthInfo) {
-    const deleted = await this.historyService.deleteSession(sessionId, auth.userId);
+    const deleted = await this.historyService.deleteSession(sessionId, auth.userId, auth.orgId);
     if (!deleted) throw new NotFoundException('Session not found');
   }
 }

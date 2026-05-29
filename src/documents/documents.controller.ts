@@ -23,10 +23,13 @@ import { v4 as uuidv4 } from 'uuid';
 import type { Response } from 'express';
 import { GetAuth } from '../auth/get-auth.decorator';
 import type { AuthInfo } from '../auth/auth.types';
+import { RequirePermission } from '../auth/require-permission.decorator';
+import { Permission } from '../auth/permissions';
 import { DocumentService } from './document.service';
 import type { UpdateDocumentPatch } from './document.service';
 import { FileService } from '../files/file.service';
 
+@RequirePermission(Permission.VIEW)
 @Controller('documents')
 export class DocumentsController {
   constructor(
@@ -43,14 +46,15 @@ export class DocumentsController {
     const tags = tagsRaw
       ? tagsRaw.split(',').map((t) => t.trim().toLowerCase()).filter(Boolean)
       : undefined;
-    return this.documentService.listFolder(auth.userId, folderId, tags);
+    return this.documentService.listFolder(auth.userId, auth.orgId, folderId, tags);
   }
 
   @Get('tags')
   async listTags(@GetAuth() auth: AuthInfo) {
-    return this.documentService.listAllTags(auth.userId);
+    return this.documentService.listAllTags(auth.userId, auth.orgId);
   }
 
+  @RequirePermission(Permission.UPLOAD)
   @Post('upload')
   @UseInterceptors(
     FileInterceptor('file', {
@@ -105,7 +109,7 @@ export class DocumentsController {
 
   @Get(':docId')
   async getOne(@GetAuth() auth: AuthInfo, @Param('docId') docId: string) {
-    return this.documentService.getById(docId, auth.userId);
+    return this.documentService.getById(docId, auth.userId, auth.orgId);
   }
 
   @Get(':docId/download')
@@ -114,7 +118,7 @@ export class DocumentsController {
     @Param('docId') docId: string,
     @Res() res: Response,
   ) {
-    const doc = await this.documentService.getByIdAccessible(docId, auth.userId, auth.role);
+    const doc = await this.documentService.getByIdAccessible(docId, auth.userId, auth.role, auth.orgId);
     const file = await this.fileService.getById(doc.fileId);
     if (!file) throw new BadRequestException('File not found');
     const filePath = this.fileService.getStoragePath(file.id);
@@ -140,15 +144,17 @@ export class DocumentsController {
     stream.pipe(res);
   }
 
+  @RequirePermission(Permission.UPLOAD)
   @Patch(':docId')
   async update(
     @GetAuth() auth: AuthInfo,
     @Param('docId') docId: string,
     @Body() body: UpdateDocumentPatch,
   ) {
-    return this.documentService.updateDocument(docId, auth.userId, body);
+    return this.documentService.updateDocument(docId, auth.userId, auth.orgId, body);
   }
 
+  @RequirePermission(Permission.UPLOAD)
   @Patch(':docId/move')
   async move(
     @GetAuth() auth: AuthInfo,
@@ -158,14 +164,16 @@ export class DocumentsController {
     await this.documentService.moveDocument(
       docId,
       auth.userId,
+      auth.orgId,
       body.targetFolderId ?? null,
     );
     return { success: true };
   }
 
+  @RequirePermission(Permission.DELETE)
   @Delete(':docId')
   async delete(@GetAuth() auth: AuthInfo, @Param('docId') docId: string) {
-    await this.documentService.deleteDocument(docId, auth.userId);
+    await this.documentService.deleteDocument(docId, auth.userId, auth.orgId);
     return { success: true };
   }
 

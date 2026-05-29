@@ -9,6 +9,8 @@ import {
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { AppConfigService } from '../config/config.service';
+import { RequirePermission } from '../auth/require-permission.decorator';
+import { Permission } from '../auth/permissions';
 
 const SUPPORTED_LANGUAGES = ['en', 'am', 'ti', 'om'] as const;
 type SupportedLanguage = (typeof SUPPORTED_LANGUAGES)[number];
@@ -20,6 +22,7 @@ const LANGUAGE_LABELS: Record<SupportedLanguage, string> = {
   om: 'Afan Oromo',
 };
 
+@RequirePermission(Permission.VIEW)
 @Controller('transcribe')
 export class TranscriptionController {
   constructor(private readonly config: AppConfigService) {}
