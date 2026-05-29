@@ -273,7 +273,7 @@ export class DocumentService {
 
     for (const doc of documents) {
       if (doc.weaviateDocId) {
-        await this.weaviate.deleteByDocId(doc.weaviateDocId).catch(() => {});
+        await this.weaviate.deleteByDocId(orgId, doc.weaviateDocId).catch(() => {});
       }
       await this.docRepo.delete({ id: doc.id, userId, orgId: org });
       await this.fileService.deleteById(doc.fileId).catch(() => {});
@@ -373,6 +373,7 @@ export class DocumentService {
     try {
       const vector = await this.embedding.embedText(textToEmbed || doc.docName);
       await this.weaviate.upsertDocumentMetadata(
+        doc.orgId,
         doc.id,
         doc.docName,
         doc.description,
@@ -394,7 +395,7 @@ export class DocumentService {
   async deleteDocument(docId: string, userId: string, orgId: string | null): Promise<void> {
     const doc = await this.getById(docId, userId, orgId);
     if (doc.weaviateDocId) {
-      await this.weaviate.deleteByDocId(doc.weaviateDocId);
+      await this.weaviate.deleteByDocId(orgId, doc.weaviateDocId);
     }
     await this.docRepo.delete({ id: doc.id, userId, orgId: orgWhere(orgId) });
     await this.fileService.deleteById(doc.fileId);

@@ -64,8 +64,9 @@ export class IngestionService {
     originalFilename: string,
     onProgress?: (progress: number, message: string) => void,
     ingestionMethod: 'auto' | 'vlm' = 'auto',
+    orgId?: string | null,
   ): Promise<IngestResult> {
-    return this.ingestToDocId(documentId, filePath, originalFilename, onProgress, ingestionMethod);
+    return this.ingestToDocId(documentId, filePath, originalFilename, onProgress, ingestionMethod, orgId);
   }
 
   /**
@@ -130,6 +131,7 @@ export class IngestionService {
     originalFilename: string,
     pages: { pageNumber: number; content: string }[],
     onProgress?: (progress: number, message: string) => void,
+    orgId?: string | null,
   ): Promise<IngestResult> {
     const report = (progress: number, message: string) => {
       this.logger.debug(`[${docId}] ${progress}% — ${message}`);
@@ -164,8 +166,9 @@ export class IngestionService {
     report(80, `Storing ${parentChunks.length} parent + ${childChunks.length} child chunks`);
     const ingestedAt = new Date().toISOString();
     // Replace any prior vectors for this doc (e.g. partial writes) so retrieval matches latest text.
-    await this.weaviate.deleteByDocId(docId);
+    await this.weaviate.deleteByDocId(orgId ?? null, docId);
     await this.weaviate.addParentAndChildChunks(
+      orgId ?? null,
       docId,
       originalFilename,
       parentChunks,
@@ -203,6 +206,7 @@ export class IngestionService {
     originalFilename: string,
     onProgress?: (progress: number, message: string) => void,
     ingestionMethod: 'auto' | 'vlm' = 'auto',
+    orgId?: string | null,
   ): Promise<IngestResult> {
     const mimeType = this.getMimeType(originalFilename)
     const report = (progress: number, message: string) => {
@@ -243,6 +247,7 @@ export class IngestionService {
     report(80, `Storing ${parentChunks.length} parent + ${childChunks.length} child chunks`);
     const ingestedAt = new Date().toISOString();
     await this.weaviate.addParentAndChildChunks(
+      orgId ?? null,
       docId,
       originalFilename,
       parentChunks,

@@ -167,7 +167,10 @@ export class SearchDocumentsTool {
     this.logger.log(`[SOURCE_TRACE] step1: query embedded (${queryVector.length}-dim vector)`);
 
     // 2. Retrieve from Weaviate
+    const configurable = config?.configurable as AgentConfigurable | undefined;
+    const orgId = configurable?.orgId ?? null;
     const rawResults = await this.weaviateService.search(
+      orgId,
       query,
       queryVector,
       this.config.topKRetrieval,

@@ -4,6 +4,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { RunnableConfig } from '@langchain/core/runnables';
 import { z } from 'zod';
 
+import { Filters } from 'weaviate-client';
 import { AgentConfigurable } from '../state';
 import { EmbeddingService } from '../../../shared/llm/embedding.service';
 import { WeaviateService } from '../../../vectorstore/weaviate.service';
@@ -119,32 +120,18 @@ export class FindDocumentTool {
     }
 
     try {
+      const orgId = configurable?.orgId ?? null;
+
       // Build access filter: restrict search to documents this user can access.
-      // Uses the same allowedFileIds list that chunk search uses, so access
-      // control is consistent across both tools.
-      const accessFilter =
-        allowedFileIds.length === 1
-          ? {
-              path: ['docId'],
-              operator: 'Equal' as const,
-              valueText: allowedFileIds[0],
-            }
-          : {
-              operator: 'Or' as const,
-              operands: allowedFileIds.map((id) => ({
-                path: ['docId'],
-                operator: 'Equal' as const,
-                valueText: id,
-              })),
-            };
+      const f = this.weaviateService.getDocMetaFilter(orgId);
+      const accessFilter = allowedFileIds.length === 1
+        ? f.byProperty('docId').equal(allowedFileIds[0])
+        : Filters.or(...allowedFileIds.map((id) => f.byProperty('docId').equal(id)));
 
       // Embed the query for the semantic side of hybrid search
       const vector = await this.embeddingService.embedText(input.name);
-
-      // Hybrid search on Doc_documents: BM25 + vector on docName^2, tags^1.5,
-      // description, documentType. docName is double-boosted so partial name
-      // matches rank above purely semantic hits.
       const hits = await this.weaviateService.searchDocumentMetadataByHybrid(
+        orgId,
         input.name,
         vector,
         accessFilter,

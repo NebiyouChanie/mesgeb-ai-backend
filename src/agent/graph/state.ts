@@ -122,6 +122,8 @@ export interface AgentConfigurable {
   allowedFileIds: string[];
   /** Optional: scope search to a specific document */
   docId?: string;
+  /** Org ID for Weaviate tenant scoping */
+  orgId: string | null;
   registry: TurnRegistry;
 }
 

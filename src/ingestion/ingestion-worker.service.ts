@@ -67,6 +67,7 @@ export class IngestionWorkerService implements OnModuleInit, OnApplicationShutdo
         rawPages,
         (progress, message) =>
           this.docService.updateIngestionProgress(doc.id, progress, message),
+        doc.orgId,
       );
 
       await this.docService.markIngested(doc.id, result.chunkCount, result.chunkingStrategy, result.recordCount, result.embeddingTokensUsed);

@@ -120,6 +120,7 @@ export class HitlController {
       confirmedPages,
       (progress, message) =>
         this.documentService.updateIngestionProgress(documentId, progress, message),
+      auth.orgId,
     );
 
     await this.documentService.markIngested(documentId, result.chunkCount, result.chunkingStrategy, result.recordCount, result.embeddingTokensUsed);

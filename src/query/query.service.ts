@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import NodeCache from 'node-cache';
 import hash from 'object-hash';
+import { Filters } from 'weaviate-client';
 import { WeaviateService } from '../vectorstore/weaviate.service';
 import { EmbeddingService } from '../shared/llm/embedding.service';
 import type { AuthInfo } from '../auth/auth.types';
@@ -106,6 +107,7 @@ export class QueryService {
     let hits: Record<string, unknown>[];
     try {
       hits = await this.weaviate.searchDocumentMetadataByHybrid(
+        auth.orgId,
         q,
         vector,
         whereFilter,
@@ -114,7 +116,7 @@ export class QueryService {
       );
     } catch (err) {
       this.logger.warn('Hybrid document search failed — using BM25 only', err);
-      hits = await this.weaviate.searchDocumentMetadataByBm25(q, whereFilter, FETCH_LIMIT);
+      hits = await this.weaviate.searchDocumentMetadataByBm25(auth.orgId, q, whereFilter, FETCH_LIMIT);
     }
     const docs = hits
       .filter((h) => (this.getScore(h) ?? 0) >= MIN_SCORE)
@@ -126,6 +128,7 @@ export class QueryService {
       try {
         const CHUNKS_PER_DOC = 3;
         const childHits = await this.weaviate.searchChildChunksByDocIds(
+          auth.orgId,
           q,
           vector,
           docIds,
@@ -180,8 +183,8 @@ export class QueryService {
       // BM25 tokenization can miss file names with special chars (dots, underscores,
       // non-ASCII), so the Like search acts as a reliable file-name fallback.
       const [bm25Hits, nameHits] = await Promise.all([
-        this.weaviate.searchDocumentMetadataByBm25(q, whereFilter, FETCH_LIMIT),
-        this.weaviate.searchDocumentMetadataByDocName(q, whereFilter, FETCH_LIMIT).catch(() => [] as Record<string, unknown>[]),
+        this.weaviate.searchDocumentMetadataByBm25(auth.orgId, q, whereFilter, FETCH_LIMIT),
+        this.weaviate.searchDocumentMetadataByDocName(auth.orgId, q, whereFilter, FETCH_LIMIT).catch(() => [] as Record<string, unknown>[]),
       ]);
       // Merge: BM25 results first (they have relevance scores), then any extra
       // name-matched documents that BM25 didn't return.
@@ -196,7 +199,7 @@ export class QueryService {
       }
       return merged.map((h) => this.mapHit(h));
     }
-    const hits = await this.weaviate.fetchAllDocumentMetadata(whereFilter, FETCH_LIMIT);
+    const hits = await this.weaviate.fetchAllDocumentMetadata(auth.orgId, whereFilter, FETCH_LIMIT);
     return hits.map((h) => this.mapHit(h));
   }
 
@@ -213,40 +216,27 @@ export class QueryService {
   private buildAccessFilter(
     auth: AuthInfo,
     filters: QueryParams['filters'],
-  ): object {
-    const accessFilter = {
-      operator: 'Or',
-      operands: [
-        { path: ['isPublic'], operator: 'Equal' as const, valueBoolean: true },
-        { path: ['allowedRoles'], operator: 'ContainsAny' as const, valueTextArray: [auth.role] },
-        { path: ['userId'], operator: 'Equal' as const, valueText: auth.userId },
-      ],
-    };
+  ): any | undefined {
+    const f = this.weaviate.getDocMetaFilter(auth.orgId);
 
-    const metaFilters: object[] = [];
+    const accessFilter = Filters.or(
+      f.byProperty('isPublic').equal(true),
+      f.byProperty('allowedRoles').containsAny([auth.role]),
+      f.byProperty('userId').equal(auth.userId),
+    );
+
+    const metaFilters: any[] = [];
     if (filters.tags && filters.tags.length > 0) {
-      metaFilters.push({
-        path: ['tags'],
-        operator: 'ContainsAny' as const,
-        valueTextArray: filters.tags,
-      });
+      metaFilters.push(f.byProperty('tags').containsAny(filters.tags));
     }
     if (filters.documentType) {
-      metaFilters.push({
-        path: ['documentType'],
-        operator: 'Equal' as const,
-        valueText: filters.documentType,
-      });
+      metaFilters.push(f.byProperty('documentType').equal(filters.documentType));
     }
     if (filters.detectedLanguage) {
-      metaFilters.push({
-        path: ['detectedLanguage'],
-        operator: 'Equal' as const,
-        valueText: filters.detectedLanguage,
-      });
+      metaFilters.push(f.byProperty('detectedLanguage').equal(filters.detectedLanguage));
     }
     if (metaFilters.length === 0) return accessFilter;
-    return { operator: 'And', operands: [accessFilter, ...metaFilters] };
+    return Filters.and(accessFilter, ...metaFilters);
   }
 
   private mapHit(h: Record<string, unknown>): DocumentSearchResult {
