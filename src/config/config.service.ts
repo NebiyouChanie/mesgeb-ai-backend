@@ -96,6 +96,10 @@ export class AppConfigService {
     return parseInt(process.env.WEAVIATE_PORT ?? '8080', 10);
   }
 
+  get weaviateGrpcPort(): number {
+    return parseInt(process.env.WEAVIATE_GRPC_PORT ?? '50051', 10);
+  }
+
   // ─── Pipeline ──────────────────────────────────────────────────────────────
   get uploadDir(): string {
     return process.env.UPLOAD_DIR ?? '/tmp/knowledge-mvp-uploads';
