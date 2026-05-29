@@ -79,6 +79,23 @@ export class OrgAdminService {
     private readonly fileRepo: Repository<FileEntity>,
   ) {}
 
+  /**
+   * Find the organization row by Clerk orgId, creating it on first access
+   * if it doesn't exist yet (Clerk is the source of truth for org creation).
+   */
+  private async findOrCreateOrg(clerkOrgId: string): Promise<OrganizationEntity> {
+    let org = await this.orgRepo.findOne({ where: { clerkOrgId } });
+    if (!org) {
+      org = this.orgRepo.create({
+        clerkOrgId,
+        name: clerkOrgId, // placeholder — admin can rename in settings
+      });
+      org = await this.orgRepo.save(org);
+      this.logger.log(`Auto-created organization row for ${clerkOrgId}`);
+    }
+    return org;
+  }
+
   // ─── Members ────────────────────────────────────────────────────────────
 
   async listMembers(orgId: string): Promise<MemberDto[]> {
@@ -169,7 +186,7 @@ export class OrgAdminService {
     const [memberCount, documentCount, org] = await Promise.all([
       this.memberRepo.count({ where: { orgId } }),
       this.docRepo.count({ where: { orgId } }),
-      this.orgRepo.findOne({ where: { clerkOrgId: orgId } }),
+      this.findOrCreateOrg(orgId),
     ]);
 
     return {
@@ -183,7 +200,7 @@ export class OrgAdminService {
   // ─── Usage ──────────────────────────────────────────────────────────────
 
   async getOrgUsage(orgId: string): Promise<OrgUsageDto> {
-    const org = await this.orgRepo.findOne({ where: { clerkOrgId: orgId } });
+    const org = await this.findOrCreateOrg(orgId);
 
     // Aggregate totals
     const totals = await this.docRepo
@@ -237,10 +254,7 @@ export class OrgAdminService {
   // ─── Settings ─────────────────────────────────────────────────────────
 
   async getSettings(orgId: string): Promise<OrgSettingsDto> {
-    const org = await this.orgRepo.findOne({ where: { clerkOrgId: orgId } });
-    if (!org) {
-      throw new NotFoundException('Organization not found');
-    }
+    const org = await this.findOrCreateOrg(orgId);
     return {
       name: org.name,
       defaultIsPublic: org.defaultIsPublic,
@@ -250,10 +264,7 @@ export class OrgAdminService {
   }
 
   async updateSettings(orgId: string, patch: UpdateOrgSettingsDto): Promise<OrgSettingsDto> {
-    const org = await this.orgRepo.findOne({ where: { clerkOrgId: orgId } });
-    if (!org) {
-      throw new NotFoundException('Organization not found');
-    }
+    const org = await this.findOrCreateOrg(orgId);
 
     if (patch.name !== undefined) org.name = patch.name;
     if (patch.defaultIsPublic !== undefined) org.defaultIsPublic = patch.defaultIsPublic;
