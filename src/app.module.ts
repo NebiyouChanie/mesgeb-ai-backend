@@ -26,6 +26,7 @@ import { HitlModule } from './hitl/hitl.module';
 import { QueryModule } from './query/query.module';
 import { TranscriptionModule } from './transcription/transcription.module';
 import { OrganizationsModule } from './organizations/organizations.module';
+import { SystemAdminModule } from './system-admin/system-admin.module';
 import { OrganizationEntity } from './organizations/entities/organization.entity';
 import { OrgMemberEntity } from './organizations/entities/org-member.entity';
 
@@ -65,6 +66,7 @@ import { OrgMemberEntity } from './organizations/entities/org-member.entity';
     QueryModule,
     TranscriptionModule,
     OrganizationsModule,
+    SystemAdminModule,
   ],
   controllers: [HealthzController],
   providers: [
