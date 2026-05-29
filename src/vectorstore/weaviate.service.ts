@@ -1,6 +1,12 @@
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { v4 as uuidv4 } from 'uuid';
-import weaviate, { WeaviateClient } from 'weaviate-ts-client';
+import weaviate, {
+  WeaviateClient,
+  Collection,
+  Filters,
+  dataType,
+  vectors,
+} from 'weaviate-client';
 import { AppConfigService } from '../config/config.service';
 import { EmbeddedChildChunk } from '../ingestion/embedder.service';
 import { ParentChunk } from '../ingestion/chunker.service';
@@ -31,11 +37,19 @@ export interface SearchResult {
 
 // ─── Collection names ─────────────────────────────────────────────────────────
 
-// Weaviate auto-capitalises the first letter of every class name.
 const PARENT_COLLECTION = 'Doc_parent_chunks';
 const CHILD_COLLECTION  = 'Doc_child_chunks';
-/** One Weaviate object per document — metadata + embedding (document-level search). */
 export const DOCUMENTS_COLLECTION = 'Doc_documents';
+
+/** Default tenant for data without an orgId (e.g. pre-migration data). */
+const DEFAULT_TENANT = '_default';
+
+const BATCH_SIZE = 100;
+
+// ─── Property type interfaces ─────────────────────────────────────────────────
+
+// Using untyped collections to avoid weaviate-client generic constraints.
+// All property access goes through `(obj.properties as any).fieldName`.
 
 @Injectable()
 export class WeaviateService implements OnModuleInit {
@@ -45,88 +59,123 @@ export class WeaviateService implements OnModuleInit {
   constructor(private readonly config: AppConfigService) {}
 
   async onModuleInit(): Promise<void> {
-    this.client = weaviate.client({
-      scheme: 'http',
-      host: `${this.config.weaviateHost}:${this.config.weaviatePort}`,
+    this.client = await weaviate.connectToLocal({
+      host: this.config.weaviateHost,
+      port: this.config.weaviatePort,
+      grpcPort: this.config.weaviateGrpcPort,
     });
 
     await this.ensureCollections();
-    this.logger.log('Weaviate connected and schema ready');
+    this.logger.log('Weaviate v3 connected and schema ready (multi-tenancy enabled)');
   }
 
   /** Lightweight connectivity check — used by the health endpoint. */
   async ping(): Promise<boolean> {
-    await this.client.misc.metaGetter().do();
+    await this.client.collections.listAll();
     return true;
+  }
+
+  // ─── Tenant helpers ─────────────────────────────────────────────────────────
+
+  private tenantId(orgId: string | null): string {
+    return orgId ?? DEFAULT_TENANT;
+  }
+
+  private async getParentCollection(orgId: string | null): Promise<Collection> {
+    const tid = this.tenantId(orgId);
+    const collection = this.client.collections.get(PARENT_COLLECTION);
+    await this.ensureTenant(collection, tid);
+    return collection.withTenant(tid);
+  }
+
+  private async getChildCollection(orgId: string | null): Promise<Collection> {
+    const tid = this.tenantId(orgId);
+    const collection = this.client.collections.get(CHILD_COLLECTION);
+    await this.ensureTenant(collection, tid);
+    return collection.withTenant(tid);
+  }
+
+  private async getDocMetaCollection(orgId: string | null): Promise<Collection> {
+    const tid = this.tenantId(orgId);
+    const collection = this.client.collections.get(DOCUMENTS_COLLECTION);
+    await this.ensureTenant(collection, tid);
+    return collection.withTenant(tid);
+  }
+
+  private async ensureTenant(collection: Collection, tenantId: string): Promise<void> {
+    const existing = await collection.tenants.getByName(tenantId);
+    if (existing) return;
+    try {
+      await collection.tenants.create({ name: tenantId });
+    } catch (err: any) {
+      // Race condition: another request may have created it
+      if (!String(err?.message ?? '').includes('already exists')) throw err;
+    }
   }
 
   // ─── Schema ──────────────────────────────────────────────────────────────────
 
   private async ensureCollections(): Promise<void> {
     await this.ensureCollection(PARENT_COLLECTION, [
-      { name: 'docId',       dataType: ['text'] },
-      { name: 'filename',    dataType: ['text'] },
-      { name: 'content',     dataType: ['text'] },
-      { name: 'pageNumber',  dataType: ['int']  },
-      { name: 'pageEnd',     dataType: ['int']  },
-      { name: 'chunkIndex',  dataType: ['int']  },
-      { name: 'extractor',   dataType: ['text'] },
-      { name: 'ingestedAt',  dataType: ['date'] },
-    ], false);  // no vector — parents are fetched by UUID, not searched
+      { name: 'docId',       dataType: dataType.TEXT },
+      { name: 'filename',    dataType: dataType.TEXT },
+      { name: 'content',     dataType: dataType.TEXT },
+      { name: 'pageNumber',  dataType: dataType.INT },
+      { name: 'pageEnd',     dataType: dataType.INT },
+      { name: 'chunkIndex',  dataType: dataType.INT },
+      { name: 'extractor',   dataType: dataType.TEXT },
+      { name: 'ingestedAt',  dataType: dataType.DATE },
+    ]);
 
     await this.ensureCollection(CHILD_COLLECTION, [
-      { name: 'docId',            dataType: ['text'] },
-      { name: 'parentChunkId',    dataType: ['text'] },
-      { name: 'content',          dataType: ['text'] },
-      { name: 'pageNumber',       dataType: ['int']  },
-      { name: 'chunkIndex',       dataType: ['int']  },
-      { name: 'parentChunkIndex', dataType: ['int']  },
-    ], true);   // vectorised — this is what gets searched
+      { name: 'docId',            dataType: dataType.TEXT },
+      { name: 'parentChunkId',    dataType: dataType.TEXT },
+      { name: 'content',          dataType: dataType.TEXT },
+      { name: 'pageNumber',       dataType: dataType.INT },
+      { name: 'chunkIndex',       dataType: dataType.INT },
+      { name: 'parentChunkIndex', dataType: dataType.INT },
+    ]);
 
-    await this.ensureCollection(
-      DOCUMENTS_COLLECTION,
-      [
-        { name: 'docId',            dataType: ['text'] },
-        { name: 'docName',          dataType: ['text'] },
-        { name: 'description',      dataType: ['text'] },
-        { name: 'tags',             dataType: ['text[]'] },
-        { name: 'documentType',     dataType: ['text'] },
-        { name: 'detectedLanguage', dataType: ['text'] },
-        { name: 'userId',           dataType: ['text'] },
-        { name: 'isPublic',         dataType: ['boolean'] },
-        { name: 'allowedRoles',     dataType: ['text[]'] },
-        { name: 'ingestedAt',       dataType: ['date'] },
-      ],
-      true,
-    );
+    await this.ensureCollection(DOCUMENTS_COLLECTION, [
+      { name: 'docId',            dataType: dataType.TEXT },
+      { name: 'docName',          dataType: dataType.TEXT },
+      { name: 'description',      dataType: dataType.TEXT },
+      { name: 'tags',             dataType: dataType.TEXT_ARRAY },
+      { name: 'documentType',     dataType: dataType.TEXT },
+      { name: 'detectedLanguage', dataType: dataType.TEXT },
+      { name: 'userId',           dataType: dataType.TEXT },
+      { name: 'isPublic',         dataType: dataType.BOOLEAN },
+      { name: 'allowedRoles',     dataType: dataType.TEXT_ARRAY },
+      { name: 'ingestedAt',       dataType: dataType.DATE },
+    ]);
   }
 
   private async ensureCollection(
     name: string,
-    properties: { name: string; dataType: string[] }[],
-    _vectorized: boolean,
+    properties: { name: string; dataType: string }[],
   ): Promise<void> {
-    try {
-      await this.client.schema.classGetter().withClassName(name).do();
+    const existing = await this.client.collections.listAll();
+    if (existing.some((c) => c.name === name)) {
       this.logger.debug(`Collection "${name}" already exists`);
       return;
-    } catch {
-      // Collection does not exist — fall through to create it
     }
 
     try {
-      this.logger.log(`Creating collection "${name}"...`);
-      await this.client.schema.classCreator().withClass({
-        class: name,
-        vectorizer: 'none',   // we supply our own vectors
+      this.logger.log(`Creating collection "${name}" with multi-tenancy...`);
+      await this.client.collections.create({
+        name,
+        vectorizers: vectors.none(),
+        multiTenancy: {
+          enabled: true,
+          autoTenantCreation: true,
+          autoTenantActivation: true,
+        },
         properties,
-      }).do();
+      } as any);
       this.logger.log(`Collection "${name}" created`);
     } catch (err: any) {
-      // Weaviate auto-capitalises class names; a concurrent restart or prior
-      // run may have already created the collection between the check and here.
-      if ((err?.message as string ?? '').toLowerCase().includes('already exists')) {
-        this.logger.debug(`Collection "${name}" already exists (created on prior run)`);
+      if (String(err?.message ?? '').toLowerCase().includes('already exists')) {
+        this.logger.debug(`Collection "${name}" already exists (race condition)`);
         return;
       }
       throw err;
@@ -135,8 +184,8 @@ export class WeaviateService implements OnModuleInit {
 
   // ─── Write ───────────────────────────────────────────────────────────────────
 
-  /** Whole-document record for `GET /search` (BM25 / hybrid on metadata + stored vector). */
   async upsertDocumentMetadata(
+    orgId: string | null,
     docId: string,
     docName: string,
     description: string | null,
@@ -148,14 +197,11 @@ export class WeaviateService implements OnModuleInit {
     allowedRoles: string[],
     vector: number[],
   ): Promise<void> {
-    await this.deleteDocumentMetadata(docId);
+    await this.deleteDocumentMetadata(orgId, docId);
 
-    await this.client.data
-      .creator()
-      .withClassName(DOCUMENTS_COLLECTION)
-      .withId(uuidv4())
-      .withVector(vector)
-      .withProperties({
+    const collection = await this.getDocMetaCollection(orgId);
+    await collection.data.insert({
+      properties: {
         docId,
         docName,
         description:      description      ?? '',
@@ -165,25 +211,21 @@ export class WeaviateService implements OnModuleInit {
         userId,
         isPublic,
         allowedRoles:     allowedRoles     ?? [],
-        ingestedAt:       new Date().toISOString(),
-      })
-      .do();
+        ingestedAt:       new Date(),
+      },
+      vectors: vector,
+      id: uuidv4(),
+    } as any);
 
     this.logger.debug(`Upserted ${DOCUMENTS_COLLECTION} entry for docId: ${docId}`);
   }
 
-  /** Remove the document-level search record (e.g. before re-upsert or full delete). */
-  async deleteDocumentMetadata(docId: string): Promise<void> {
+  async deleteDocumentMetadata(orgId: string | null, docId: string): Promise<void> {
     try {
-      await this.client.batch
-        .objectsBatchDeleter()
-        .withClassName(DOCUMENTS_COLLECTION)
-        .withWhere({
-          path: ['docId'],
-          operator: 'Equal' as const,
-          valueText: docId,
-        })
-        .do();
+      const collection = await this.getDocMetaCollection(orgId);
+      await collection.data.deleteMany(
+        collection.filter.byProperty('docId').equal(docId),
+      );
     } catch (err) {
       this.logger.warn(
         `deleteDocumentMetadata: ${(err as Error).message} (docId=${docId})`,
@@ -191,108 +233,8 @@ export class WeaviateService implements OnModuleInit {
     }
   }
 
-  // ─── Document search (GraphQL) ─────────────────────────────────────────────
-
-  private docSearchFields =
-    'docId docName description tags documentType detectedLanguage ingestedAt _additional { score }';
-
-  /**
-   * BM25 on document metadata. `weaviate-ts-client` v2 types may not list `withBm25` — it is valid GraphQL.
-   */
-  async searchDocumentMetadataByBm25(
-    q: string,
-    where: object | undefined,
-    limit: number,
-  ): Promise<Record<string, unknown>[]> {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    let query: any = (this.client.graphql.get() as any)
-      .withClassName(DOCUMENTS_COLLECTION)
-      .withBm25({
-        query: q,
-        properties: ['docName', 'description', 'tags', 'documentType'],
-      })
-      .withLimit(limit)
-      .withFields(this.docSearchFields);
-    if (where) query = query.withWhere(where);
-    const result = await query.do();
-    const hits: any[] = result?.data?.Get?.[DOCUMENTS_COLLECTION] ?? [];
-    return hits;
-  }
-
-  /**
-   * Glob/Like search on `docName` — catches file name matches that BM25 tokenization misses
-   * (e.g. names with underscores, dots, or non-ASCII characters).
-   */
-  async searchDocumentMetadataByDocName(
-    q: string,
-    where: object | undefined,
-    limit: number,
-  ): Promise<Record<string, unknown>[]> {
-    const nameFilter = { path: ['docName'], operator: 'Like' as const, valueText: `*${q}*` };
-    const combinedWhere = where
-      ? { operator: 'And' as const, operands: [where, nameFilter] }
-      : nameFilter;
-    let query = this.client.graphql
-      .get()
-      .withClassName(DOCUMENTS_COLLECTION)
-      .withLimit(limit)
-      .withFields(this.docSearchFields)
-      .withWhere(combinedWhere);
-    const result = await query.do();
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const hits: any[] = result?.data?.Get?.[DOCUMENTS_COLLECTION] ?? [];
-    return hits;
-  }
-
-  async searchDocumentMetadataByHybrid(
-    q: string,
-    vector: number[] | undefined,
-    where: object | undefined,
-    alpha: number,
-    limit: number,
-  ): Promise<Record<string, unknown>[]> {
-    const hybridArg: { query: string; alpha: number; properties: string[]; vector?: number[] } = {
-      query: q,
-      alpha,
-      properties: ['docName^2', 'description', 'tags^1.5', 'documentType'],
-    };
-    if (vector?.length) hybridArg.vector = vector;
-
-    let query = this.client.graphql
-      .get()
-      .withClassName(DOCUMENTS_COLLECTION)
-      .withHybrid(hybridArg)
-      .withLimit(limit)
-      .withFields(this.docSearchFields);
-    if (where) {
-      query = query.withWhere(where);
-    }
-    const result = await query.do();
-    const hits: any[] = result?.data?.Get?.[DOCUMENTS_COLLECTION] ?? [];
-    return hits;
-  }
-
-  /**
-   * Browse: all objects matching the access/metadata filter (no keyword score).
-   */
-  async fetchAllDocumentMetadata(
-    where: object | undefined,
-    limit: number,
-  ): Promise<Record<string, unknown>[]> {
-    let query = this.client.graphql
-      .get()
-      .withClassName(DOCUMENTS_COLLECTION)
-      .withLimit(limit)
-      .withFields(this.docSearchFields);
-    if (where) {
-      query = query.withWhere(where);
-    }
-    const result = await query.do();
-    const hits: any[] = result?.data?.Get?.[DOCUMENTS_COLLECTION] ?? [];
-    return hits;
-  }
-
   async addParentAndChildChunks(
+    orgId: string | null,
     docId: string,
     filename: string,
     parentChunks: ParentChunk[],
@@ -302,14 +244,14 @@ export class WeaviateService implements OnModuleInit {
   ): Promise<void> {
     if (parentChunks.length === 0) return;
 
+    const parentCollection = await this.getParentCollection(orgId);
+    const childCollection = await this.getChildCollection(orgId);
+
     // Assign stable UUIDs to every parent chunk upfront
     const parentIds: string[] = parentChunks.map(() => uuidv4());
 
     // Store parent chunks (no vectors)
     const parentObjects = parentChunks.map((p, i) => ({
-      class: PARENT_COLLECTION,
-      id: parentIds[i],
-      vector: [],       // weaviate-ts-client ignores empty vector when schema uses none
       properties: {
         docId,
         filename,
@@ -318,25 +260,21 @@ export class WeaviateService implements OnModuleInit {
         pageEnd:    p.pageEnd,
         chunkIndex: p.chunkIndex,
         extractor,
-        ingestedAt,
+        ingestedAt: new Date(ingestedAt),
       },
+      id: parentIds[i],
     }));
 
-    const parentResult = await this.client.batch
-      .objectsBatcher()
-      .withObjects(...parentObjects)
-      .do();
-
-    const parentErrors = parentResult.filter((r: any) => r.result?.errors);
-    if (parentErrors.length > 0) {
-      this.logger.error(`${parentErrors.length} parent chunks failed to store`);
+    for (let i = 0; i < parentObjects.length; i += BATCH_SIZE) {
+      const batch = parentObjects.slice(i, i + BATCH_SIZE);
+      const res = await parentCollection.data.insertMany(batch as any);
+      if (res.hasErrors) {
+        this.logger.error(`Parent chunk batch insert errors: ${JSON.stringify(res.errors)}`);
+      }
     }
 
     // Store child chunks (with vectors), linking each to its parent UUID
     const childObjects = embeddedChildren.map((c) => ({
-      class: CHILD_COLLECTION,
-      id: uuidv4(),
-      vector: c.vector,
       properties: {
         docId,
         parentChunkId:    parentIds[c.parentChunkIndex],
@@ -345,19 +283,15 @@ export class WeaviateService implements OnModuleInit {
         chunkIndex:       c.chunkIndex,
         parentChunkIndex: c.parentChunkIndex,
       },
+      vectors: c.vector,
+      id: uuidv4(),
     }));
 
-    const BATCH_SIZE = 100;
     for (let i = 0; i < childObjects.length; i += BATCH_SIZE) {
       const batch = childObjects.slice(i, i + BATCH_SIZE);
-      const childResult = await this.client.batch
-        .objectsBatcher()
-        .withObjects(...batch)
-        .do();
-
-      const childErrors = childResult.filter((r: any) => r.result?.errors);
-      if (childErrors.length > 0) {
-        this.logger.error(`${childErrors.length} child chunks failed to store in batch`);
+      const res = await childCollection.data.insertMany(batch as any);
+      if (res.hasErrors) {
+        this.logger.error(`Child chunk batch insert errors: ${JSON.stringify(res.errors)}`);
       }
     }
 
@@ -366,14 +300,90 @@ export class WeaviateService implements OnModuleInit {
     );
   }
 
-  // ─── Search (chunk) ─────────────────────────────────────────────────────────
+  // ─── Document search ────────────────────────────────────────────────────────
 
-  /**
-   * Fetch the top matching child chunks for a set of document IDs.
-   * Used by the document-search endpoint when AI search is on, to attach
-   * the actual matching excerpts to each result row.
-   */
+  async searchDocumentMetadataByBm25(
+    orgId: string | null,
+    q: string,
+    where: any | undefined,
+    limit: number,
+  ): Promise<Record<string, unknown>[]> {
+    const collection = await this.getDocMetaCollection(orgId);
+    const result = await collection.query.bm25(q, {
+      queryProperties: ['docName', 'description', 'tags', 'documentType'],
+      limit,
+      filters: where,
+      returnMetadata: ['score'],
+    });
+    return result.objects.map((o) => ({
+      ...o.properties,
+      _additional: { score: o.metadata?.score ?? 0 },
+    }));
+  }
+
+  async searchDocumentMetadataByDocName(
+    orgId: string | null,
+    q: string,
+    where: any | undefined,
+    limit: number,
+  ): Promise<Record<string, unknown>[]> {
+    const collection = await this.getDocMetaCollection(orgId);
+    const nameFilter = collection.filter.byProperty('docName').like(`*${q}*`);
+    const combinedFilter = where ? Filters.and(where, nameFilter) : nameFilter;
+    const result = await collection.query.fetchObjects({
+      limit,
+      filters: combinedFilter,
+    });
+    return result.objects.map((o) => ({
+      ...o.properties,
+      _additional: { score: 0 },
+    }));
+  }
+
+  async searchDocumentMetadataByHybrid(
+    orgId: string | null,
+    q: string,
+    vector: number[] | undefined,
+    where: any | undefined,
+    alpha: number,
+    limit: number,
+  ): Promise<Record<string, unknown>[]> {
+    const collection = await this.getDocMetaCollection(orgId);
+    const result = await collection.query.hybrid(q, {
+      vector,
+      alpha,
+      queryProperties: ['docName^2', 'description', 'tags^1.5', 'documentType'],
+      limit,
+      filters: where,
+      fusionType: 'RelativeScore',
+      returnMetadata: ['score'],
+    } as any);
+    return result.objects.map((o) => ({
+      ...o.properties,
+      _additional: { score: o.metadata?.score ?? 0 },
+    }));
+  }
+
+  async fetchAllDocumentMetadata(
+    orgId: string | null,
+    where: any | undefined,
+    limit: number,
+  ): Promise<Record<string, unknown>[]> {
+    const collection = await this.getDocMetaCollection(orgId);
+    const result = await collection.query.fetchObjects({
+      limit,
+      filters: where,
+    });
+    return result.objects.map((o) => ({
+      ...o.properties,
+      _additional: { score: 0 },
+    }));
+  }
+
+  // ─── Child chunk search ─────────────────────────────────────────────────────
+
   async searchChildChunksByDocIds(
+    orgId: string | null,
     q: string,
     vector: number[] | undefined,
     docIds: string[],
@@ -381,45 +391,31 @@ export class WeaviateService implements OnModuleInit {
   ): Promise<Array<{ docId: string; content: string; pageNumber: number; score: number }>> {
     if (docIds.length === 0) return [];
 
-    const whereFilter =
-      docIds.length === 1
-        ? { path: ['docId'], operator: 'Equal' as const, valueText: docIds[0] }
-        : { operator: 'Or' as const, operands: docIds.map((id) => ({ path: ['docId'], operator: 'Equal' as const, valueText: id })) };
+    const collection = await this.getChildCollection(orgId);
+    const docFilter = docIds.length === 1
+      ? collection.filter.byProperty('docId').equal(docIds[0])
+      : Filters.or(...docIds.map((id) => collection.filter.byProperty('docId').equal(id)));
 
-    const hybridArg: { query: string; alpha: number; vector?: number[] } = {
-      query: q,
+    const result = await collection.query.hybrid(q, {
+      vector,
       alpha: 0.55,
-    };
-    if (vector?.length) hybridArg.vector = vector;
+      limit,
+      filters: docFilter,
+      returnMetadata: ['score'],
+    } as any);
 
-    const result = await (this.client.graphql
-      .get()
-      .withClassName(CHILD_COLLECTION)
-      .withHybrid(hybridArg)
-      .withLimit(limit)
-      .withWhere(whereFilter)
-      .withFields('docId content pageNumber _additional { score }') as any)
-      .do();
-
-    const hits: any[] = result?.data?.Get?.[CHILD_COLLECTION] ?? [];
-    return hits.map((h) => ({
-      docId:      h.docId      ?? '',
-      content:    h.content    ?? '',
-      pageNumber: h.pageNumber ?? 0,
-      score:      h._additional?.score ?? 0,
+    return result.objects.map((o) => ({
+      docId:      (o.properties as any).docId ?? '',
+      content:    (o.properties as any).content ?? '',
+      pageNumber: (o.properties as any).pageNumber ?? 0,
+      score:      o.metadata?.score ?? 0,
     }));
   }
 
-  /**
-   * Child→Parent retrieval:
-   *  1. Search doc_child_chunks by vector (topKChildSearch candidates)
-   *  2. Collect unique parentChunkIds from results
-   *  3. Fetch the corresponding parent chunks by UUID
-   *  4. Return parent chunks ordered by the best child score seen for each parent
-   *
-   * The caller receives rich parent context; the LLM never sees tiny child snippets.
-   */
+  // ─── Main RAG search (child→parent retrieval) ──────────────────────────────
+
   async search(
+    orgId: string | null,
     queryText: string,
     queryVector: number[],
     topK: number,
@@ -433,63 +429,52 @@ export class WeaviateService implements OnModuleInit {
     );
 
     // ── Step 1: search child chunks ───────────────────────────────────────────
-    const accessFilter =
-      allowedFileIds.length === 1
-        ? { path: ['docId'], operator: 'Equal' as const, valueText: allowedFileIds[0] }
-        : {
-            operator: 'Or' as const,
-            operands: allowedFileIds.map((id) => ({
-              path: ['docId'],
-              operator: 'Equal' as const,
-              valueText: id,
-            })),
-          };
+    const childCollection = await this.getChildCollection(orgId);
+
+    const accessFilter = allowedFileIds.length === 1
+      ? childCollection.filter.byProperty('docId').equal(allowedFileIds[0])
+      : Filters.or(...allowedFileIds.map((id) => childCollection.filter.byProperty('docId').equal(id)));
 
     const whereFilter = docId
-      ? {
-          operator: 'And' as const,
-          operands: [
-            accessFilter,
-            { path: ['docId'], operator: 'Equal' as const, valueText: docId },
-          ],
-        }
+      ? Filters.and(accessFilter, childCollection.filter.byProperty('docId').equal(docId))
       : accessFilter;
 
-    let childQuery = this.client.graphql
-      .get()
-      .withClassName(CHILD_COLLECTION)
-      .withHybrid({ query: queryText, vector: queryVector, alpha: 0.55 })
-      .withLimit(this.config.topKChildSearch)
-      .withWhere(whereFilter)
-      .withFields('docId parentChunkId content pageNumber chunkIndex _additional { id score }');
+    const childResult = await childCollection.query.hybrid(queryText, {
+      vector: queryVector,
+      alpha: 0.55,
+      limit: this.config.topKChildSearch,
+      filters: whereFilter,
+      returnMetadata: ['score'],
+    } as any);
 
-    const childResult = await childQuery.do();
-    const childHits: any[] = childResult?.data?.Get?.[CHILD_COLLECTION] ?? [];
+    const childHits = childResult.objects;
 
     this.logger.log(
       `[SOURCE_TRACE] weaviate child search returned ${childHits.length} hit(s)`,
     );
     if (childHits.length > 0) {
       childHits.forEach((h, i) => {
+        const props = h.properties as any;
         this.logger.log(
-          `[SOURCE_TRACE]   child[${i}] parentChunkId=${h.parentChunkId} page=${h.pageNumber} score=${Number(h._additional?.score ?? 0).toFixed(4)}`,
+          `[SOURCE_TRACE]   child[${i}] parentChunkId=${props.parentChunkId} page=${props.pageNumber} score=${Number(h.metadata?.score ?? 0).toFixed(4)}`,
         );
       });
     }
 
     if (childHits.length === 0) return [];
 
-    // ── Step 2: collect unique parent IDs, keeping best child score + info per parent ─
+    // ── Step 2: collect unique parent IDs, keeping best child score + info per parent
     const parentScoreMap = new Map<string, number>();
     const parentChildInfoMap = new Map<string, { pageNumber: number; content: string }>();
     for (const hit of childHits) {
-      const pid: string = hit.parentChunkId;
-      const score: number = Number(hit._additional?.score ?? 0);
+      const props = hit.properties as any;
+      const pid: string = props.parentChunkId;
+      const score: number = Number(hit.metadata?.score ?? 0);
       if (!parentScoreMap.has(pid) || score > parentScoreMap.get(pid)!) {
         parentScoreMap.set(pid, score);
         parentChildInfoMap.set(pid, {
-          pageNumber: hit.pageNumber ?? 0,
-          content: hit.content ?? '',
+          pageNumber: props.pageNumber ?? 0,
+          content: props.content ?? '',
         });
       }
     }
@@ -510,23 +495,22 @@ export class WeaviateService implements OnModuleInit {
     });
 
     // ── Step 3: fetch parent chunks by UUID ───────────────────────────────────
-    const parentFetches = rankedParentIds.map((pid) =>
-      this.client.data
-        .getterById()
-        .withClassName(PARENT_COLLECTION)
-        .withId(pid)
-        .do()
-        .catch(() => null),
+    const parentCollection = await this.getParentCollection(orgId);
+    const parentFilter = Filters.or(
+      ...rankedParentIds.map((id) => parentCollection.filter.byId().equal(id)),
     );
-
-    const parentObjects = await Promise.all(parentFetches);
+    const parentResult = await parentCollection.query.fetchObjects({
+      filters: parentFilter,
+      limit: rankedParentIds.length,
+    });
+    const parentMap = new Map(parentResult.objects.map((o) => [o.uuid, o]));
 
     // ── Step 4: assemble results ──────────────────────────────────────────────
     const results: SearchResult[] = [];
 
     for (let i = 0; i < rankedParentIds.length; i++) {
       const pid = rankedParentIds[i];
-      const obj = parentObjects[i];
+      const obj = parentMap.get(pid);
       if (!obj) {
         this.logger.log(`[SOURCE_TRACE]   parent[${i}] id=${pid} — fetch returned null, skipping`);
         continue;
@@ -544,7 +528,7 @@ export class WeaviateService implements OnModuleInit {
           pageEnd:    props.pageEnd    ?? props.pageNumber ?? 0,
           chunkIndex: props.chunkIndex ?? 0,
           extractor:  props.extractor  ?? '',
-          ingestedAt: props.ingestedAt ?? '',
+          ingestedAt: props.ingestedAt ? String(props.ingestedAt) : '',
         },
         score: parentScoreMap.get(pid) ?? 0,
         childPageNumber: childInfo?.pageNumber ?? props.pageNumber ?? 0,
@@ -566,29 +550,22 @@ export class WeaviateService implements OnModuleInit {
 
   // ─── Delete ──────────────────────────────────────────────────────────────────
 
-  /**
-   * Removes all parent and child chunks for a document.
-   * Each collection is deleted independently — if one doesn't exist yet
-   * (e.g. a document ingested before the schema migration) we log a warning
-   * and continue rather than crashing the delete request.
-   */
-  async deleteByDocId(docId: string): Promise<void> {
-    const whereDocId = {
-      path: ['docId'],
-      operator: 'Equal' as const,
-      valueText: docId,
-    };
+  async deleteByDocId(orgId: string | null, docId: string): Promise<void> {
+    const collections = [
+      await this.getChildCollection(orgId).catch(() => null),
+      await this.getParentCollection(orgId).catch(() => null),
+      await this.getDocMetaCollection(orgId).catch(() => null),
+    ];
 
-    for (const collection of [CHILD_COLLECTION, PARENT_COLLECTION, DOCUMENTS_COLLECTION]) {
+    for (const collection of collections) {
+      if (!collection) continue;
       try {
-        await this.client.batch
-          .objectsBatchDeleter()
-          .withClassName(collection)
-          .withWhere(whereDocId)
-          .do();
+        await collection.data.deleteMany(
+          collection.filter.byProperty('docId').equal(docId),
+        );
       } catch (err: any) {
         this.logger.warn(
-          `deleteByDocId: skipping "${collection}" for docId ${docId} — ${(err as Error).message}`,
+          `deleteByDocId: error for docId ${docId} — ${(err as Error).message}`,
         );
       }
     }
@@ -598,44 +575,45 @@ export class WeaviateService implements OnModuleInit {
 
   // ─── Utility ─────────────────────────────────────────────────────────────────
 
-  async listDocuments(): Promise<{ docId: string; filename: string; ingestedAt: string }[]> {
-    const result = await this.client.graphql
-      .get()
-      .withClassName(PARENT_COLLECTION)
-      .withFields('docId filename ingestedAt')
-      .withLimit(1000)
-      .do();
-
-    const raw: any[] = result?.data?.Get?.[PARENT_COLLECTION] ?? [];
+  async listDocuments(orgId: string | null): Promise<{ docId: string; filename: string; ingestedAt: string }[]> {
+    const collection = await this.getParentCollection(orgId);
+    const result = await collection.query.fetchObjects({ limit: 1000 });
 
     const seen = new Set<string>();
-    return raw
-      .filter((item) => {
-        if (seen.has(item.docId)) return false;
-        seen.add(item.docId);
+    return result.objects
+      .filter((obj) => {
+        const docId = (obj.properties as any).docId;
+        if (seen.has(docId)) return false;
+        seen.add(docId);
         return true;
       })
-      .map((item) => ({
-        docId:      item.docId,
-        filename:   item.filename,
-        ingestedAt: item.ingestedAt,
-      }));
+      .map((obj) => {
+        const props = obj.properties as any;
+        return {
+          docId:      props.docId,
+          filename:   props.filename,
+          ingestedAt: props.ingestedAt ? String(props.ingestedAt) : '',
+        };
+      });
   }
 
-  async countByDocId(docId: string): Promise<number> {
-    const result = await this.client.graphql
-      .get()
-      .withClassName(CHILD_COLLECTION)
-      .withFields('docId')
-      .withWhere({
-        path: ['docId'],
-        operator: 'Equal' as const,
-        valueText: docId,
-      })
-      .withLimit(10000)
-      .do();
+  async countByDocId(orgId: string | null, docId: string): Promise<number> {
+    const collection = await this.getChildCollection(orgId);
+    const result = await collection.query.fetchObjects({
+      filters: collection.filter.byProperty('docId').equal(docId),
+      limit: 10000,
+    });
+    return result.objects.length;
+  }
 
-    const raw: any[] = result?.data?.Get?.[CHILD_COLLECTION] ?? [];
-    return raw.length;
+  /** Returns a filter builder scoped to Doc_documents for external filter construction. */
+  getDocMetaFilter(orgId: string | null) {
+    const collection = this.client.collections.get(DOCUMENTS_COLLECTION);
+    return collection.filter;
+  }
+
+  /** Expose client for migration scripts. */
+  getClient(): WeaviateClient {
+    return this.client;
   }
 }
