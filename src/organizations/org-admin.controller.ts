@@ -26,6 +26,19 @@ export class OrgAdminController {
     return this.orgAdminService.listMembers(auth.orgId!);
   }
 
+  @Get('users')
+  async listUsers(@GetAuth() auth: AuthInfo) {
+    return this.orgAdminService.listMembersEnriched(auth.orgId!);
+  }
+
+  @Get('users/:memberId')
+  async getUser(
+    @GetAuth() auth: AuthInfo,
+    @Param('memberId') memberId: string,
+  ) {
+    return this.orgAdminService.getMember(auth.orgId!, memberId);
+  }
+
   @Post('members')
   async addMember(
     @GetAuth() auth: AuthInfo,
@@ -58,6 +71,34 @@ export class OrgAdminController {
     @Param('memberId') memberId: string,
   ) {
     await this.orgAdminService.removeMember(auth.orgId!, memberId, auth.userId);
+    return { success: true };
+  }
+
+  // ─── Invitations ──────────────────────────────────────────────────────
+
+  @Post('invite')
+  async inviteMember(
+    @GetAuth() auth: AuthInfo,
+    @Body() body: { emailAddress: string; role?: OrgRole },
+  ) {
+    return this.orgAdminService.inviteMember(
+      auth.orgId!,
+      { emailAddress: body.emailAddress, role: body.role ?? OrgRole.MEMBER },
+      auth.userId,
+    );
+  }
+
+  @Get('invitations')
+  async listInvitations(@GetAuth() auth: AuthInfo) {
+    return this.orgAdminService.listInvitations(auth.orgId!);
+  }
+
+  @Delete('invitations/:invitationId')
+  async revokeInvitation(
+    @GetAuth() auth: AuthInfo,
+    @Param('invitationId') invitationId: string,
+  ) {
+    await this.orgAdminService.revokeInvitation(auth.orgId!, invitationId, auth.userId);
     return { success: true };
   }
 

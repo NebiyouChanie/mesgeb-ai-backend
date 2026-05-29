@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { createClerkClient } from '@clerk/backend';
 import { OrgMemberEntity, OrgRole } from './entities/org-member.entity';
 import { OrganizationEntity } from './entities/organization.entity';
 import { DocumentEntity } from '../documents/entities/document.entity';
@@ -18,6 +19,35 @@ export interface MemberDto {
   userId: string;
   role: OrgRole;
   joinedAt: Date;
+}
+
+export interface EnrichedMemberDto extends MemberDto {
+  firstName: string | null;
+  lastName: string | null;
+  email: string | null;
+  imageUrl: string | null;
+  lastSignInAt: Date | null;
+  documentCount: number;
+  storageBytes: number;
+}
+
+export interface MemberDetailDto extends EnrichedMemberDto {
+  createdAt: Date | null;
+  lastActiveAt: Date | null;
+  recentDocuments: { id: string; docName: string; createdAt: Date }[];
+}
+
+export interface InviteMemberDto {
+  emailAddress: string;
+  role: OrgRole;
+}
+
+export interface InvitationDto {
+  id: string;
+  emailAddress: string;
+  role: string;
+  status: string;
+  createdAt: Date;
 }
 
 export interface OrgStatsDto {
@@ -86,12 +116,17 @@ export class OrgAdminService {
   private async findOrCreateOrg(clerkOrgId: string): Promise<OrganizationEntity> {
     let org = await this.orgRepo.findOne({ where: { clerkOrgId } });
     if (!org) {
-      org = this.orgRepo.create({
-        clerkOrgId,
-        name: clerkOrgId, // placeholder — admin can rename in settings
-      });
+      let name = clerkOrgId;
+      try {
+        const clerk = createClerkClient({ secretKey: process.env.CLERK_SECRET_KEY! });
+        const clerkOrg = await clerk.organizations.getOrganization({ organizationId: clerkOrgId });
+        name = clerkOrg.name;
+      } catch (e) {
+        this.logger.warn(`Could not fetch org name from Clerk for ${clerkOrgId}: ${e}`);
+      }
+      org = this.orgRepo.create({ clerkOrgId, name });
       org = await this.orgRepo.save(org);
-      this.logger.log(`Auto-created organization row for ${clerkOrgId}`);
+      this.logger.log(`Auto-created organization row for ${clerkOrgId} (name: ${name})`);
     }
     return org;
   }
@@ -173,6 +208,20 @@ export class OrgAdminService {
         throw new BadRequestException(
           'Cannot remove yourself — you are the only admin.',
         );
+      }
+    }
+
+    // Remove from Clerk org first (source of truth)
+    try {
+      const clerk = this.getClerk();
+      await clerk.organizations.deleteOrganizationMembership({
+        organizationId: orgId,
+        userId: member.userId,
+      });
+    } catch (e: any) {
+      // If already removed from Clerk, that's fine
+      if (e?.status !== 404) {
+        throw e;
       }
     }
 
@@ -280,5 +329,263 @@ export class OrgAdminService {
       defaultAllowedRoles: saved.defaultAllowedRoles ?? [],
       defaultIngestionMethod: saved.defaultIngestionMethod,
     };
+  }
+
+  // ─── Clerk helper ──────────────────────────────────────────────────────
+
+  private getClerk() {
+    return createClerkClient({ secretKey: process.env.CLERK_SECRET_KEY! });
+  }
+
+  private async resolveClerkUser(userId: string): Promise<{
+    firstName: string | null;
+    lastName: string | null;
+    email: string | null;
+    imageUrl: string | null;
+    lastSignInAt: Date | null;
+    createdAt: Date | null;
+    lastActiveAt: Date | null;
+  }> {
+    try {
+      const user = await this.getClerk().users.getUser(userId);
+      return {
+        firstName: user.firstName,
+        lastName: user.lastName,
+        email: user.emailAddresses?.[0]?.emailAddress ?? null,
+        imageUrl: user.imageUrl ?? null,
+        lastSignInAt: user.lastSignInAt ? new Date(user.lastSignInAt) : null,
+        createdAt: user.createdAt ? new Date(user.createdAt) : null,
+        lastActiveAt: user.lastActiveAt ? new Date(user.lastActiveAt) : null,
+      };
+    } catch (e) {
+      this.logger.warn(`Could not resolve Clerk user ${userId}: ${e}`);
+      return {
+        firstName: null,
+        lastName: null,
+        email: null,
+        imageUrl: null,
+        lastSignInAt: null,
+        createdAt: null,
+        lastActiveAt: null,
+      };
+    }
+  }
+
+  // ─── Clerk membership sync ─────────────────────────────────────────────
+
+  /**
+   * Syncs the local org_members table with Clerk's actual membership list.
+   * Clerk is the source of truth — members added/removed via Clerk dashboard
+   * are reflected here.
+   */
+  private async syncMembersFromClerk(orgId: string): Promise<OrgMemberEntity[]> {
+    const clerk = this.getClerk();
+    let clerkMembers: { userId: string; role: string; createdAt: number }[] = [];
+    try {
+      const { data } = await clerk.organizations.getOrganizationMembershipList({
+        organizationId: orgId,
+      });
+      clerkMembers = data.map((m) => ({
+        userId: m.publicUserData?.userId ?? '',
+        role: m.role?.replace('org:', '') ?? 'member',
+        createdAt: m.createdAt,
+      })).filter((m) => m.userId);
+    } catch (e) {
+      this.logger.warn(`Could not fetch Clerk memberships for ${orgId}: ${e}`);
+      // Fall back to local table
+      return this.memberRepo.find({ where: { orgId }, order: { joinedAt: 'ASC' } });
+    }
+
+    const localMembers = await this.memberRepo.find({ where: { orgId } });
+    const localByUserId = new Map(localMembers.map((m) => [m.userId, m]));
+    const clerkUserIds = new Set(clerkMembers.map((m) => m.userId));
+
+    // Add members that exist in Clerk but not locally
+    for (const cm of clerkMembers) {
+      if (!localByUserId.has(cm.userId)) {
+        const role = cm.role === 'admin' ? OrgRole.ADMIN : cm.role === 'member' ? OrgRole.MEMBER : OrgRole.VIEWER;
+        const entity = this.memberRepo.create({
+          orgId,
+          userId: cm.userId,
+          role,
+          joinedAt: new Date(cm.createdAt),
+        });
+        const saved = await this.memberRepo.save(entity);
+        localByUserId.set(cm.userId, saved);
+        this.logger.log(`Synced Clerk member ${cm.userId} → local org_members (role: ${role})`);
+      }
+    }
+
+    // Remove local members that no longer exist in Clerk
+    for (const local of localMembers) {
+      if (!clerkUserIds.has(local.userId)) {
+        await this.memberRepo.remove(local);
+        localByUserId.delete(local.userId);
+        this.logger.log(`Removed stale local member ${local.userId} (no longer in Clerk org)`);
+      }
+    }
+
+    // Return in join order
+    return Array.from(localByUserId.values()).sort(
+      (a, b) => a.joinedAt.getTime() - b.joinedAt.getTime(),
+    );
+  }
+
+  // ─── Enriched members ─────────────────────────────────────────────────
+
+  async listMembersEnriched(orgId: string): Promise<EnrichedMemberDto[]> {
+    const members = await this.syncMembersFromClerk(orgId);
+
+    // Gather per-user doc counts + storage in one query
+    const userStatsRaw: { userId: string; docCount: string; storageBytes: string }[] =
+      await this.docRepo
+        .createQueryBuilder('d')
+        .innerJoin(FileEntity, 'f', 'f.id = d.fileId')
+        .select('d.userId', 'userId')
+        .addSelect('COUNT(*)', 'docCount')
+        .addSelect('COALESCE(SUM(f.fileSize), 0)', 'storageBytes')
+        .where('d.orgId = :orgId', { orgId })
+        .groupBy('d.userId')
+        .getRawMany();
+
+    const statsMap = new Map(
+      userStatsRaw.map((r) => [
+        r.userId,
+        { documentCount: parseInt(r.docCount, 10) || 0, storageBytes: parseInt(r.storageBytes, 10) || 0 },
+      ]),
+    );
+
+    // Resolve Clerk user info in parallel
+    const clerkInfos = await Promise.all(
+      members.map((m) => this.resolveClerkUser(m.userId)),
+    );
+
+    return members.map((m, i) => {
+      const clerk = clerkInfos[i];
+      const stats = statsMap.get(m.userId) ?? { documentCount: 0, storageBytes: 0 };
+      return {
+        id: m.id,
+        userId: m.userId,
+        role: m.role,
+        joinedAt: m.joinedAt,
+        firstName: clerk.firstName,
+        lastName: clerk.lastName,
+        email: clerk.email,
+        imageUrl: clerk.imageUrl,
+        lastSignInAt: clerk.lastSignInAt,
+        documentCount: stats.documentCount,
+        storageBytes: stats.storageBytes,
+      };
+    });
+  }
+
+  async getMember(orgId: string, memberId: string): Promise<MemberDetailDto> {
+    const member = await this.memberRepo.findOne({ where: { id: memberId, orgId } });
+    if (!member) {
+      throw new NotFoundException('Member not found in this organization');
+    }
+
+    const [clerk, userStats, recentDocs] = await Promise.all([
+      this.resolveClerkUser(member.userId),
+
+      this.docRepo
+        .createQueryBuilder('d')
+        .innerJoin(FileEntity, 'f', 'f.id = d.fileId')
+        .select('COUNT(*)', 'docCount')
+        .addSelect('COALESCE(SUM(f.fileSize), 0)', 'storageBytes')
+        .where('d.orgId = :orgId AND d.userId = :userId', { orgId, userId: member.userId })
+        .getRawOne() as Promise<{ docCount: string; storageBytes: string }>,
+
+      this.docRepo.find({
+        where: { orgId, userId: member.userId },
+        order: { createdAt: 'DESC' },
+        take: 10,
+        select: ['id', 'docName', 'createdAt'],
+      }),
+    ]);
+
+    return {
+      id: member.id,
+      userId: member.userId,
+      role: member.role,
+      joinedAt: member.joinedAt,
+      firstName: clerk.firstName,
+      lastName: clerk.lastName,
+      email: clerk.email,
+      imageUrl: clerk.imageUrl,
+      lastSignInAt: clerk.lastSignInAt,
+      createdAt: clerk.createdAt,
+      lastActiveAt: clerk.lastActiveAt,
+      documentCount: parseInt(userStats?.docCount, 10) || 0,
+      storageBytes: parseInt(userStats?.storageBytes, 10) || 0,
+      recentDocuments: recentDocs.map((d) => ({
+        id: d.id,
+        docName: d.docName,
+        createdAt: d.createdAt,
+      })),
+    };
+  }
+
+  // ─── Invitations ──────────────────────────────────────────────────────
+
+  async inviteMember(clerkOrgId: string, dto: InviteMemberDto, inviterUserId: string): Promise<InvitationDto> {
+    const clerk = this.getClerk();
+    const clerkRole = dto.role === OrgRole.ADMIN ? 'org:admin' : dto.role === OrgRole.MEMBER ? 'org:member' : 'org:member';
+
+    this.logger.log(
+      `Creating invitation: org=${clerkOrgId}, email=${dto.emailAddress}, role=${clerkRole}, inviter=${inviterUserId}`,
+    );
+
+    const invitation = await clerk.organizations.createOrganizationInvitation({
+      organizationId: clerkOrgId,
+      emailAddress: dto.emailAddress,
+      role: clerkRole,
+      inviterUserId,
+    });
+
+    this.logger.log(
+      `Invitation created: id=${invitation.id}, status=${invitation.status}, email=${invitation.emailAddress}`,
+    );
+
+    return {
+      id: invitation.id,
+      emailAddress: invitation.emailAddress,
+      role: invitation.role,
+      status: invitation.status ?? 'pending',
+      createdAt: new Date(invitation.createdAt),
+    };
+  }
+
+  async listInvitations(clerkOrgId: string): Promise<InvitationDto[]> {
+    const clerk = this.getClerk();
+    const { data: invitations } = await clerk.organizations.getOrganizationInvitationList({
+      organizationId: clerkOrgId,
+    });
+
+    return invitations.map((inv) => ({
+      id: inv.id,
+      emailAddress: inv.emailAddress,
+      role: inv.role,
+      status: inv.status ?? 'pending',
+      createdAt: new Date(inv.createdAt),
+    }));
+  }
+
+  async revokeInvitation(clerkOrgId: string, invitationId: string, requestingUserId: string): Promise<void> {
+    const clerk = this.getClerk();
+    try {
+      await clerk.organizations.revokeOrganizationInvitation({
+        organizationId: clerkOrgId,
+        invitationId,
+        requestingUserId,
+      });
+    } catch (e: any) {
+      // Already accepted/revoked — treat as success
+      if (e?.errors?.[0]?.code === 'organization_invitation_not_pending') {
+        this.logger.warn(`Invitation ${invitationId} is no longer pending — ignoring revoke`);
+        return;
+      }
+      throw e;
+    }
   }
 }
