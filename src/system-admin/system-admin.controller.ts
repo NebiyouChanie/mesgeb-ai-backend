@@ -35,6 +35,7 @@ export class SystemAdminController {
       maxDocuments?: number;
       maxStorageBytes?: number;
       maxMembers?: number;
+      monthlyCredits?: number;
       isDefault?: boolean;
     },
   ) {
@@ -51,6 +52,7 @@ export class SystemAdminController {
       maxDocuments?: number;
       maxStorageBytes?: number;
       maxMembers?: number;
+      monthlyCredits?: number;
       isDefault?: boolean;
     },
   ) {
@@ -87,6 +89,11 @@ export class SystemAdminController {
     },
   ) {
     return this.service.updateTenant(id, body);
+  }
+
+  @Get('tenants/:id/usage')
+  getTenantUsage(@Param('id') id: string) {
+    return this.service.getTenantUsageBreakdown(id);
   }
 
   @Patch('tenants/:id/settings')

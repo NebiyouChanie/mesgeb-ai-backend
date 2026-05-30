@@ -14,6 +14,8 @@ import { DocumentEntity } from '../documents/entities/document.entity';
 import { FileEntity } from '../files/entities/file.entity';
 import { MembershipPlanEntity } from './entities/membership-plan.entity';
 import { AppConfigService } from '../config/config.service';
+import { UsageTrackingService } from '../usage/usage-tracking.service';
+import { UsageEventEntity } from '../usage/entities/usage-event.entity';
 
 // ─── DTOs ───────────────────────────────────────────────────────────────────
 
@@ -24,6 +26,7 @@ export interface PlanDto {
   maxDocuments: number;
   maxStorageBytes: number;
   maxMembers: number;
+  monthlyCredits: number;
   isDefault: boolean;
   tenantCount?: number;
   createdAt: Date;
@@ -73,6 +76,12 @@ export interface TenantDetail {
   members: TenantMember[];
   byStatus: { status: string; count: number }[];
   plan: PlanDto | null;
+  usage: {
+    usedCredits: number;
+    usedTokens: number;
+    monthlyCreditsLimit: number;
+    periodStart: string | null;
+  } | null;
 }
 
 // ─── Service ────────────────────────────────────────────────────────────────
@@ -92,7 +101,10 @@ export class SystemAdminService {
     private readonly fileRepo: Repository<FileEntity>,
     @InjectRepository(MembershipPlanEntity)
     private readonly planRepo: Repository<MembershipPlanEntity>,
+    @InjectRepository(UsageEventEntity)
+    private readonly usageEventRepo: Repository<UsageEventEntity>,
     private readonly config: AppConfigService,
+    private readonly usageTracking: UsageTrackingService,
   ) {}
 
   // ─── Plans ──────────────────────────────────────────────────────────────
@@ -116,6 +128,7 @@ export class SystemAdminService {
       maxDocuments: p.maxDocuments,
       maxStorageBytes: Number(p.maxStorageBytes),
       maxMembers: p.maxMembers,
+      monthlyCredits: p.monthlyCredits,
       isDefault: p.isDefault,
       tenantCount: countMap.get(p.id) ?? 0,
       createdAt: p.createdAt,
@@ -129,6 +142,7 @@ export class SystemAdminService {
     maxDocuments?: number;
     maxStorageBytes?: number;
     maxMembers?: number;
+    monthlyCredits?: number;
     isDefault?: boolean;
   }): Promise<PlanDto> {
     const existing = await this.planRepo.findOne({ where: { name: dto.name } });
@@ -144,6 +158,7 @@ export class SystemAdminService {
       maxDocuments: dto.maxDocuments ?? 100,
       maxStorageBytes: dto.maxStorageBytes ?? 0,
       maxMembers: dto.maxMembers ?? -1,
+      monthlyCredits: dto.monthlyCredits ?? -1,
       isDefault: dto.isDefault ?? false,
     });
     const saved = await this.planRepo.save(plan);
@@ -156,6 +171,7 @@ export class SystemAdminService {
       maxDocuments: saved.maxDocuments,
       maxStorageBytes: Number(saved.maxStorageBytes),
       maxMembers: saved.maxMembers,
+      monthlyCredits: saved.monthlyCredits,
       isDefault: saved.isDefault,
       tenantCount: 0,
       createdAt: saved.createdAt,
@@ -171,6 +187,7 @@ export class SystemAdminService {
       maxDocuments?: number;
       maxStorageBytes?: number;
       maxMembers?: number;
+      monthlyCredits?: number;
       isDefault?: boolean;
     },
   ): Promise<PlanDto> {
@@ -186,6 +203,7 @@ export class SystemAdminService {
     if (dto.maxDocuments !== undefined) plan.maxDocuments = dto.maxDocuments;
     if (dto.maxStorageBytes !== undefined) plan.maxStorageBytes = dto.maxStorageBytes;
     if (dto.maxMembers !== undefined) plan.maxMembers = dto.maxMembers;
+    if (dto.monthlyCredits !== undefined) plan.monthlyCredits = dto.monthlyCredits;
     if (dto.isDefault !== undefined) {
       if (dto.isDefault && !plan.isDefault) {
         await this.planRepo.update({ isDefault: true }, { isDefault: false });
@@ -204,6 +222,7 @@ export class SystemAdminService {
       maxDocuments: saved.maxDocuments,
       maxStorageBytes: Number(saved.maxStorageBytes),
       maxMembers: saved.maxMembers,
+      monthlyCredits: saved.monthlyCredits,
       isDefault: saved.isDefault,
       tenantCount,
       createdAt: saved.createdAt,
@@ -319,7 +338,7 @@ export class SystemAdminService {
       throw new NotFoundException('Tenant not found');
     }
 
-    const [members, docTotals, byStatusRaw] = await Promise.all([
+    const [members, docTotals, byStatusRaw, tenantUsage] = await Promise.all([
       this.memberRepo.find({
         where: { orgId: org.clerkOrgId },
         order: { joinedAt: 'ASC' },
@@ -339,6 +358,8 @@ export class SystemAdminService {
         .where('d.orgId = :orgId', { orgId: org.clerkOrgId })
         .groupBy('d.ingestionStatus')
         .getRawMany() as Promise<{ status: string; count: string }[]>,
+
+      this.usageTracking.getTenantUsage(org.clerkOrgId),
     ]);
 
     // Enrich members with Clerk user data
@@ -383,11 +404,25 @@ export class SystemAdminService {
             maxDocuments: org.membershipPlan.maxDocuments,
             maxStorageBytes: Number(org.membershipPlan.maxStorageBytes),
             maxMembers: org.membershipPlan.maxMembers,
+            monthlyCredits: org.membershipPlan.monthlyCredits,
             isDefault: org.membershipPlan.isDefault,
             createdAt: org.membershipPlan.createdAt,
             updatedAt: org.membershipPlan.updatedAt,
           }
         : null,
+      usage: tenantUsage
+        ? {
+            usedCredits: tenantUsage.usedCredits,
+            usedTokens: tenantUsage.usedTokens,
+            monthlyCreditsLimit: org.membershipPlan?.monthlyCredits ?? -1,
+            periodStart: tenantUsage.periodStart,
+          }
+        : {
+            usedCredits: 0,
+            usedTokens: 0,
+            monthlyCreditsLimit: org.membershipPlan?.monthlyCredits ?? -1,
+            periodStart: null,
+          },
     };
   }
 
@@ -444,6 +479,46 @@ export class SystemAdminService {
     this.logger.log(`System admin updated settings for tenant ${tenantId}`);
 
     return this.getTenant(tenantId);
+  }
+
+  async getTenantUsageBreakdown(tenantId: string): Promise<{
+    byEventType: { eventType: string; count: number; totalTokens: number; totalCredits: number }[];
+    recentEvents: UsageEventEntity[];
+  }> {
+    const org = await this.orgRepo.findOne({ where: { id: tenantId } });
+    if (!org) throw new NotFoundException('Tenant not found');
+
+    const now = new Date();
+    const periodStart = new Date(now.getFullYear(), now.getMonth(), 1);
+
+    const [byEventType, recentEvents] = await Promise.all([
+      this.usageEventRepo
+        .createQueryBuilder('e')
+        .select('e.eventType', 'eventType')
+        .addSelect('COUNT(*)', 'count')
+        .addSelect('COALESCE(SUM(e.totalTokens), 0)', 'totalTokens')
+        .addSelect('COALESCE(SUM(e.creditsConsumed), 0)', 'totalCredits')
+        .where('e.orgId = :orgId', { orgId: org.clerkOrgId })
+        .andWhere('e.createdAt >= :periodStart', { periodStart })
+        .groupBy('e.eventType')
+        .getRawMany(),
+
+      this.usageEventRepo.find({
+        where: { orgId: org.clerkOrgId },
+        order: { createdAt: 'DESC' },
+        take: 50,
+      }),
+    ]);
+
+    return {
+      byEventType: byEventType.map((r) => ({
+        eventType: r.eventType,
+        count: parseInt(r.count, 10) || 0,
+        totalTokens: parseInt(r.totalTokens, 10) || 0,
+        totalCredits: parseInt(r.totalCredits, 10) || 0,
+      })),
+      recentEvents,
+    };
   }
 
   getSystemConfig() {

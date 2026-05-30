@@ -5,6 +5,7 @@ import { OrgMemberEntity } from '../organizations/entities/org-member.entity';
 import { DocumentEntity } from '../documents/entities/document.entity';
 import { FileEntity } from '../files/entities/file.entity';
 import { MembershipPlanEntity } from './entities/membership-plan.entity';
+import { UsageEventEntity } from '../usage/entities/usage-event.entity';
 import { AppConfigService } from '../config/config.service';
 import { SystemAdminService } from './system-admin.service';
 import { SystemAdminController } from './system-admin.controller';
@@ -17,6 +18,7 @@ import { SystemAdminController } from './system-admin.controller';
       DocumentEntity,
       FileEntity,
       MembershipPlanEntity,
+      UsageEventEntity,
     ]),
   ],
   controllers: [SystemAdminController],
