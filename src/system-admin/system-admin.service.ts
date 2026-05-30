@@ -1,14 +1,34 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  NotFoundException,
+  ConflictException,
+  BadRequestException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Not, Repository } from 'typeorm';
 import { createClerkClient } from '@clerk/backend';
 import { OrganizationEntity } from '../organizations/entities/organization.entity';
 import { OrgMemberEntity } from '../organizations/entities/org-member.entity';
 import { DocumentEntity } from '../documents/entities/document.entity';
 import { FileEntity } from '../files/entities/file.entity';
+import { MembershipPlanEntity } from './entities/membership-plan.entity';
 import { AppConfigService } from '../config/config.service';
 
 // ─── DTOs ───────────────────────────────────────────────────────────────────
+
+export interface PlanDto {
+  id: string;
+  name: string;
+  description: string | null;
+  maxDocuments: number;
+  maxStorageBytes: number;
+  maxMembers: number;
+  isDefault: boolean;
+  tenantCount?: number;
+  createdAt: Date;
+  updatedAt: Date;
+}
 
 export interface TenantListItem {
   id: string;
@@ -19,6 +39,8 @@ export interface TenantListItem {
   documentCount: number;
   storageUsedBytes: number;
   maxStorageBytes: number;
+  planId: string | null;
+  planName: string | null;
   createdAt: Date;
 }
 
@@ -50,6 +72,7 @@ export interface TenantDetail {
   totalChunks: number;
   members: TenantMember[];
   byStatus: { status: string; count: number }[];
+  plan: PlanDto | null;
 }
 
 // ─── Service ────────────────────────────────────────────────────────────────
@@ -67,15 +90,151 @@ export class SystemAdminService {
     private readonly docRepo: Repository<DocumentEntity>,
     @InjectRepository(FileEntity)
     private readonly fileRepo: Repository<FileEntity>,
+    @InjectRepository(MembershipPlanEntity)
+    private readonly planRepo: Repository<MembershipPlanEntity>,
     private readonly config: AppConfigService,
   ) {}
+
+  // ─── Plans ──────────────────────────────────────────────────────────────
+
+  async listPlans(): Promise<PlanDto[]> {
+    const plans = await this.planRepo.find({ order: { createdAt: 'ASC' } });
+    const counts = await this.orgRepo
+      .createQueryBuilder('o')
+      .select('o.membershipPlanId', 'planId')
+      .addSelect('COUNT(*)', 'count')
+      .where('o.membershipPlanId IS NOT NULL')
+      .groupBy('o.membershipPlanId')
+      .getRawMany<{ planId: string; count: string }>();
+
+    const countMap = new Map(counts.map((c) => [c.planId, parseInt(c.count, 10)]));
+
+    return plans.map((p) => ({
+      id: p.id,
+      name: p.name,
+      description: p.description,
+      maxDocuments: p.maxDocuments,
+      maxStorageBytes: Number(p.maxStorageBytes),
+      maxMembers: p.maxMembers,
+      isDefault: p.isDefault,
+      tenantCount: countMap.get(p.id) ?? 0,
+      createdAt: p.createdAt,
+      updatedAt: p.updatedAt,
+    }));
+  }
+
+  async createPlan(dto: {
+    name: string;
+    description?: string;
+    maxDocuments?: number;
+    maxStorageBytes?: number;
+    maxMembers?: number;
+    isDefault?: boolean;
+  }): Promise<PlanDto> {
+    const existing = await this.planRepo.findOne({ where: { name: dto.name } });
+    if (existing) throw new ConflictException(`Plan "${dto.name}" already exists`);
+
+    if (dto.isDefault) {
+      await this.planRepo.update({ isDefault: true }, { isDefault: false });
+    }
+
+    const plan = this.planRepo.create({
+      name: dto.name,
+      description: dto.description ?? null,
+      maxDocuments: dto.maxDocuments ?? 100,
+      maxStorageBytes: dto.maxStorageBytes ?? 0,
+      maxMembers: dto.maxMembers ?? -1,
+      isDefault: dto.isDefault ?? false,
+    });
+    const saved = await this.planRepo.save(plan);
+    this.logger.log(`Created plan "${saved.name}" (${saved.id})`);
+
+    return {
+      id: saved.id,
+      name: saved.name,
+      description: saved.description,
+      maxDocuments: saved.maxDocuments,
+      maxStorageBytes: Number(saved.maxStorageBytes),
+      maxMembers: saved.maxMembers,
+      isDefault: saved.isDefault,
+      tenantCount: 0,
+      createdAt: saved.createdAt,
+      updatedAt: saved.updatedAt,
+    };
+  }
+
+  async updatePlan(
+    planId: string,
+    dto: {
+      name?: string;
+      description?: string | null;
+      maxDocuments?: number;
+      maxStorageBytes?: number;
+      maxMembers?: number;
+      isDefault?: boolean;
+    },
+  ): Promise<PlanDto> {
+    const plan = await this.planRepo.findOne({ where: { id: planId } });
+    if (!plan) throw new NotFoundException('Plan not found');
+
+    if (dto.name !== undefined && dto.name !== plan.name) {
+      const dup = await this.planRepo.findOne({ where: { name: dto.name, id: Not(planId) } });
+      if (dup) throw new ConflictException(`Plan "${dto.name}" already exists`);
+      plan.name = dto.name;
+    }
+    if (dto.description !== undefined) plan.description = dto.description;
+    if (dto.maxDocuments !== undefined) plan.maxDocuments = dto.maxDocuments;
+    if (dto.maxStorageBytes !== undefined) plan.maxStorageBytes = dto.maxStorageBytes;
+    if (dto.maxMembers !== undefined) plan.maxMembers = dto.maxMembers;
+    if (dto.isDefault !== undefined) {
+      if (dto.isDefault && !plan.isDefault) {
+        await this.planRepo.update({ isDefault: true }, { isDefault: false });
+      }
+      plan.isDefault = dto.isDefault;
+    }
+
+    const saved = await this.planRepo.save(plan);
+    this.logger.log(`Updated plan "${saved.name}" (${saved.id})`);
+
+    const tenantCount = await this.orgRepo.count({ where: { membershipPlanId: planId } });
+    return {
+      id: saved.id,
+      name: saved.name,
+      description: saved.description,
+      maxDocuments: saved.maxDocuments,
+      maxStorageBytes: Number(saved.maxStorageBytes),
+      maxMembers: saved.maxMembers,
+      isDefault: saved.isDefault,
+      tenantCount,
+      createdAt: saved.createdAt,
+      updatedAt: saved.updatedAt,
+    };
+  }
+
+  async deletePlan(planId: string): Promise<void> {
+    const plan = await this.planRepo.findOne({ where: { id: planId } });
+    if (!plan) throw new NotFoundException('Plan not found');
+
+    const tenantCount = await this.orgRepo.count({ where: { membershipPlanId: planId } });
+    if (tenantCount > 0) {
+      throw new BadRequestException(
+        `Cannot delete plan "${plan.name}" — ${tenantCount} tenant(s) are still assigned to it.`,
+      );
+    }
+
+    await this.planRepo.remove(plan);
+    this.logger.log(`Deleted plan "${plan.name}" (${planId})`);
+  }
 
   private getClerk() {
     return createClerkClient({ secretKey: process.env.CLERK_SECRET_KEY! });
   }
 
   async listTenants(): Promise<TenantListItem[]> {
-    const orgs = await this.orgRepo.find({ order: { createdAt: 'DESC' } });
+    const orgs = await this.orgRepo.find({
+      order: { createdAt: 'DESC' },
+      relations: ['membershipPlan'],
+    });
 
     // Sync names from Clerk for orgs whose name still equals clerkOrgId (placeholder)
     await this.syncOrgNames(orgs);
@@ -97,6 +256,8 @@ export class SystemAdminService {
         documentCount,
         storageUsedBytes: Number(org.storageUsedBytes ?? 0),
         maxStorageBytes: Number(org.maxStorageBytes ?? 0),
+        planId: org.membershipPlanId,
+        planName: org.membershipPlan?.name ?? null,
         createdAt: org.createdAt,
       });
     }
@@ -150,7 +311,10 @@ export class SystemAdminService {
   }
 
   async getTenant(tenantId: string): Promise<TenantDetail> {
-    const org = await this.orgRepo.findOne({ where: { id: tenantId } });
+    const org = await this.orgRepo.findOne({
+      where: { id: tenantId },
+      relations: ['membershipPlan'],
+    });
     if (!org) {
       throw new NotFoundException('Tenant not found');
     }
@@ -211,12 +375,30 @@ export class SystemAdminService {
         status: r.status,
         count: parseInt(r.count, 10) || 0,
       })),
+      plan: org.membershipPlan
+        ? {
+            id: org.membershipPlan.id,
+            name: org.membershipPlan.name,
+            description: org.membershipPlan.description,
+            maxDocuments: org.membershipPlan.maxDocuments,
+            maxStorageBytes: Number(org.membershipPlan.maxStorageBytes),
+            maxMembers: org.membershipPlan.maxMembers,
+            isDefault: org.membershipPlan.isDefault,
+            createdAt: org.membershipPlan.createdAt,
+            updatedAt: org.membershipPlan.updatedAt,
+          }
+        : null,
     };
   }
 
   async updateTenant(
     tenantId: string,
-    patch: { name?: string; isActive?: boolean; maxStorageBytes?: number },
+    patch: {
+      name?: string;
+      isActive?: boolean;
+      maxStorageBytes?: number;
+      membershipPlanId?: string | null;
+    },
   ): Promise<TenantDetail> {
     const org = await this.orgRepo.findOne({ where: { id: tenantId } });
     if (!org) {
@@ -226,6 +408,14 @@ export class SystemAdminService {
     if (patch.name !== undefined) org.name = patch.name;
     if (patch.isActive !== undefined) org.isActive = patch.isActive;
     if (patch.maxStorageBytes !== undefined) org.maxStorageBytes = patch.maxStorageBytes;
+
+    if (patch.membershipPlanId !== undefined) {
+      if (patch.membershipPlanId !== null) {
+        const plan = await this.planRepo.findOne({ where: { id: patch.membershipPlanId } });
+        if (!plan) throw new NotFoundException('Plan not found');
+      }
+      org.membershipPlanId = patch.membershipPlanId;
+    }
 
     await this.orgRepo.save(org);
     this.logger.log(`System admin updated tenant ${tenantId}`);

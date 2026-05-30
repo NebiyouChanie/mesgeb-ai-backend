@@ -29,6 +29,7 @@ import { OrganizationsModule } from './organizations/organizations.module';
 import { SystemAdminModule } from './system-admin/system-admin.module';
 import { OrganizationEntity } from './organizations/entities/organization.entity';
 import { OrgMemberEntity } from './organizations/entities/org-member.entity';
+import { MembershipPlanEntity } from './system-admin/entities/membership-plan.entity';
 
 @Module({
   imports: [
@@ -50,6 +51,7 @@ import { OrgMemberEntity } from './organizations/entities/org-member.entity';
         ChatRatingEntity,
         OrganizationEntity,
         OrgMemberEntity,
+        MembershipPlanEntity,
       ],
       synchronize: true, // auto-creates tables — fine for MVP, disable in production
     }),

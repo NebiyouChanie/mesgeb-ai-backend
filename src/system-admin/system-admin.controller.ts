@@ -1,9 +1,12 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
+  HttpCode,
   Param,
   Patch,
+  Post,
   UseGuards,
 } from '@nestjs/common';
 import { OrgOptional } from '../auth/org-optional.decorator';
@@ -15,6 +18,52 @@ import { SystemAdminService } from './system-admin.service';
 @Controller('system-admin')
 export class SystemAdminController {
   constructor(private readonly service: SystemAdminService) {}
+
+  // ─── Plans ────────────────────────────────────────────────────────────
+
+  @Get('plans')
+  listPlans() {
+    return this.service.listPlans();
+  }
+
+  @Post('plans')
+  createPlan(
+    @Body()
+    body: {
+      name: string;
+      description?: string;
+      maxDocuments?: number;
+      maxStorageBytes?: number;
+      maxMembers?: number;
+      isDefault?: boolean;
+    },
+  ) {
+    return this.service.createPlan(body);
+  }
+
+  @Patch('plans/:id')
+  updatePlan(
+    @Param('id') id: string,
+    @Body()
+    body: {
+      name?: string;
+      description?: string | null;
+      maxDocuments?: number;
+      maxStorageBytes?: number;
+      maxMembers?: number;
+      isDefault?: boolean;
+    },
+  ) {
+    return this.service.updatePlan(id, body);
+  }
+
+  @Delete('plans/:id')
+  @HttpCode(204)
+  deletePlan(@Param('id') id: string) {
+    return this.service.deletePlan(id);
+  }
+
+  // ─── Tenants ──────────────────────────────────────────────────────────
 
   @Get('tenants')
   listTenants() {
@@ -29,7 +78,13 @@ export class SystemAdminController {
   @Patch('tenants/:id')
   updateTenant(
     @Param('id') id: string,
-    @Body() body: { name?: string; isActive?: boolean; maxStorageBytes?: number },
+    @Body()
+    body: {
+      name?: string;
+      isActive?: boolean;
+      maxStorageBytes?: number;
+      membershipPlanId?: string | null;
+    },
   ) {
     return this.service.updateTenant(id, body);
   }

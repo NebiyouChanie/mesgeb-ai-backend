@@ -4,7 +4,10 @@ import {
   Column,
   CreateDateColumn,
   UpdateDateColumn,
+  ManyToOne,
+  JoinColumn,
 } from 'typeorm';
+import { MembershipPlanEntity } from '../../system-admin/entities/membership-plan.entity';
 
 @Entity('organizations')
 export class OrganizationEntity {
@@ -27,6 +30,13 @@ export class OrganizationEntity {
 
   @Column({ default: true })
   isActive: boolean;
+
+  @Column({ type: 'varchar', length: 36, nullable: true })
+  membershipPlanId: string | null;
+
+  @ManyToOne(() => MembershipPlanEntity, { nullable: true, eager: false })
+  @JoinColumn({ name: 'membershipPlanId' })
+  membershipPlan: MembershipPlanEntity | null;
 
   // ─── Org-level defaults ───────────────────────────────────────────────
 
