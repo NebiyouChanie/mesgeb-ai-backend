@@ -110,8 +110,8 @@ export class SystemAdminController {
   }
 
   @Get('activity')
-  getActivityTrends(@Query('weeks') weeks?: string) {
-    return this.service.getActivityTrends(weeks ? parseInt(weeks, 10) || 4 : 4);
+  getActivityTrends(@Query('days') days?: string) {
+    return this.service.getActivityTrends(days ? parseInt(days, 10) || 30 : 30);
   }
 
   @Get('config')

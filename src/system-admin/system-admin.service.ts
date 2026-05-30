@@ -521,7 +521,7 @@ export class SystemAdminService {
     };
   }
 
-  async getActivityTrends(weeks = 4): Promise<{
+  async getActivityTrends(days = 30): Promise<{
     daily: {
       date: string;
       chats: number;
@@ -536,9 +536,9 @@ export class SystemAdminService {
       activeTenants: number;
     };
   }> {
-    const days = weeks * 7;
     const since = new Date();
     since.setDate(since.getDate() - days);
+    since.setHours(0, 0, 0, 0);
 
     // Daily chat & token stats from usage_events
     const usageDaily = await this.usageEventRepo
@@ -550,7 +550,7 @@ export class SystemAdminService {
       .where('e.createdAt >= :since', { since })
       .groupBy('DATE(e.createdAt)')
       .orderBy('date', 'ASC')
-      .getRawMany<{ date: string; chats: string; tokens: string; activeTenants: string }>();
+      .getRawMany();
 
     // Daily documents ingested
     const docsDaily = await this.docRepo
@@ -559,24 +559,31 @@ export class SystemAdminService {
       .addSelect('COUNT(*)', 'count')
       .where('d.createdAt >= :since', { since })
       .groupBy('DATE(d.createdAt)')
-      .getRawMany<{ date: string; count: string }>();
+      .getRawMany();
 
-    const docsMap = new Map(docsDaily.map((d) => [d.date, parseInt(d.count, 10) || 0]));
+    // Normalize date keys — MySQL DATE() may return Date objects or strings
+    const toKey = (v: unknown): string => {
+      if (v instanceof Date) {
+        return `${v.getFullYear()}-${String(v.getMonth() + 1).padStart(2, '0')}-${String(v.getDate()).padStart(2, '0')}`;
+      }
+      return String(v).slice(0, 10);
+    };
 
-    // Build a complete date range (fill gaps with 0)
-    const daily: { date: string; chats: number; tokens: number; documents: number; activeTenants: number }[] = [];
+    const docsMap = new Map(docsDaily.map((d) => [toKey(d.date), parseInt(d.count, 10) || 0]));
     const usageMap = new Map(
-      usageDaily.map((u) => [u.date, {
+      usageDaily.map((u) => [toKey(u.date), {
         chats: parseInt(u.chats, 10) || 0,
         tokens: parseInt(u.tokens, 10) || 0,
         activeTenants: parseInt(u.activeTenants, 10) || 0,
       }]),
     );
 
+    // Build a complete date range (fill gaps with 0)
+    const daily: { date: string; chats: number; tokens: number; documents: number; activeTenants: number }[] = [];
+
     for (let i = 0; i < days; i++) {
-      const d = new Date(since);
-      d.setDate(since.getDate() + i);
-      const dateStr = d.toISOString().slice(0, 10);
+      const d = new Date(since.getFullYear(), since.getMonth(), since.getDate() + i);
+      const dateStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
       const usage = usageMap.get(dateStr);
       daily.push({
         date: dateStr,
