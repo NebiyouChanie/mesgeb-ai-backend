@@ -17,6 +17,9 @@ export class OrganizationEntity {
   @Column({ length: 255 })
   name: string;
 
+  @Column({ type: 'text', nullable: true })
+  description: string | null;
+
   /** Clerk organization ID — matches the `org_id` claim in JWTs. */
   @Column({ type: 'varchar', length: 255, unique: true })
   clerkOrgId: string;

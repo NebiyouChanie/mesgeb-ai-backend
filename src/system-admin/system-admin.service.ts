@@ -16,6 +16,8 @@ import { MembershipPlanEntity } from './entities/membership-plan.entity';
 import { AppConfigService } from '../config/config.service';
 import { UsageTrackingService } from '../usage/usage-tracking.service';
 import { UsageEventEntity } from '../usage/entities/usage-event.entity';
+import { ChatMessageEntity } from '../chat/entities/chat-message.entity';
+import { ChatSessionEntity } from '../chat/entities/chat-session.entity';
 
 // ─── DTOs ───────────────────────────────────────────────────────────────────
 
@@ -36,12 +38,10 @@ export interface PlanDto {
 export interface TenantListItem {
   id: string;
   name: string;
+  description: string | null;
   clerkOrgId: string;
   isActive: boolean;
   memberCount: number;
-  documentCount: number;
-  storageUsedBytes: number;
-  maxStorageBytes: number;
   planId: string | null;
   planName: string | null;
   createdAt: Date;
@@ -103,6 +103,10 @@ export class SystemAdminService {
     private readonly planRepo: Repository<MembershipPlanEntity>,
     @InjectRepository(UsageEventEntity)
     private readonly usageEventRepo: Repository<UsageEventEntity>,
+    @InjectRepository(ChatMessageEntity)
+    private readonly chatMsgRepo: Repository<ChatMessageEntity>,
+    @InjectRepository(ChatSessionEntity)
+    private readonly chatSessionRepo: Repository<ChatSessionEntity>,
     private readonly config: AppConfigService,
     private readonly usageTracking: UsageTrackingService,
   ) {}
@@ -249,6 +253,59 @@ export class SystemAdminService {
     return createClerkClient({ secretKey: process.env.CLERK_SECRET_KEY! });
   }
 
+  async createTenant(dto: {
+    name: string;
+    description?: string;
+  }): Promise<TenantListItem> {
+    // Create org in Clerk first (source of truth)
+    const clerk = this.getClerk();
+    const clerkOrg = await clerk.organizations.createOrganization({
+      name: dto.name,
+    });
+
+    const existing = await this.orgRepo.findOne({ where: { clerkOrgId: clerkOrg.id } });
+    if (existing) throw new ConflictException(`Tenant with Clerk ID "${clerkOrg.id}" already exists`);
+
+    const org = this.orgRepo.create({
+      name: dto.name,
+      description: dto.description ?? null,
+      clerkOrgId: clerkOrg.id,
+    });
+    const saved = await this.orgRepo.save(org);
+    this.logger.log(`Created tenant "${saved.name}" (clerk: ${clerkOrg.id}, local: ${saved.id})`);
+
+    return {
+      id: saved.id,
+      name: saved.name,
+      description: saved.description ?? null,
+      clerkOrgId: saved.clerkOrgId,
+      isActive: saved.isActive,
+      memberCount: 0,
+      planId: null,
+      planName: null,
+      createdAt: saved.createdAt,
+    };
+  }
+
+  async deleteTenant(tenantId: string): Promise<void> {
+    const org = await this.orgRepo.findOne({ where: { id: tenantId } });
+    if (!org) throw new NotFoundException('Tenant not found');
+
+    const docCount = await this.docRepo.count({ where: { orgId: org.clerkOrgId } });
+    if (docCount > 0) {
+      throw new BadRequestException(
+        `Cannot delete tenant "${org.name}" — it still has ${docCount} document(s). Remove all documents first.`,
+      );
+    }
+
+    // Clean up related data
+    await this.memberRepo.delete({ orgId: org.clerkOrgId });
+    await this.usageEventRepo.delete({ orgId: org.clerkOrgId });
+    await this.chatSessionRepo.delete({ orgId: org.clerkOrgId });
+    await this.orgRepo.remove(org);
+    this.logger.log(`Deleted tenant "${org.name}" (${tenantId})`);
+  }
+
   async listTenants(): Promise<TenantListItem[]> {
     const orgs = await this.orgRepo.find({
       order: { createdAt: 'DESC' },
@@ -261,20 +318,15 @@ export class SystemAdminService {
     const results: TenantListItem[] = [];
 
     for (const org of orgs) {
-      const [memberCount, documentCount] = await Promise.all([
-        this.memberRepo.count({ where: { orgId: org.clerkOrgId } }),
-        this.docRepo.count({ where: { orgId: org.clerkOrgId } }),
-      ]);
+      const memberCount = await this.memberRepo.count({ where: { orgId: org.clerkOrgId } });
 
       results.push({
         id: org.id,
         name: org.name,
+        description: org.description ?? null,
         clerkOrgId: org.clerkOrgId,
         isActive: org.isActive,
         memberCount,
-        documentCount,
-        storageUsedBytes: Number(org.storageUsedBytes ?? 0),
-        maxStorageBytes: Number(org.maxStorageBytes ?? 0),
         planId: org.membershipPlanId,
         planName: org.membershipPlan?.name ?? null,
         createdAt: org.createdAt,
@@ -430,6 +482,7 @@ export class SystemAdminService {
     tenantId: string,
     patch: {
       name?: string;
+      description?: string | null;
       isActive?: boolean;
       maxStorageBytes?: number;
       membershipPlanId?: string | null;
@@ -441,6 +494,7 @@ export class SystemAdminService {
     }
 
     if (patch.name !== undefined) org.name = patch.name;
+    if (patch.description !== undefined) org.description = patch.description;
     if (patch.isActive !== undefined) org.isActive = patch.isActive;
     if (patch.maxStorageBytes !== undefined) org.maxStorageBytes = patch.maxStorageBytes;
 
@@ -521,6 +575,100 @@ export class SystemAdminService {
     };
   }
 
+  async getTenantActivity(tenantId: string, days = 30): Promise<{
+    series: { date: string; total: number; byType: Record<string, number> }[];
+    logs: {
+      id: string;
+      userId: string | null;
+      eventType: string;
+      creditsConsumed: number;
+      totalTokens: number | null;
+      model: string | null;
+      sessionId: string | null;
+      createdAt: Date;
+    }[];
+  }> {
+    const org = await this.orgRepo.findOne({ where: { id: tenantId } });
+    if (!org) throw new NotFoundException('Tenant not found');
+
+    const since = new Date();
+    since.setDate(since.getDate() - (days - 1));
+    since.setHours(0, 0, 0, 0);
+
+    const logs = await this.usageEventRepo.find({
+      where: { orgId: org.clerkOrgId },
+      order: { createdAt: 'DESC' },
+      take: 100,
+    });
+
+    // Build day map from logs within the range
+    const toKey = (d: Date): string =>
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+    const dayMap = new Map<string, Record<string, number>>();
+    for (const log of logs) {
+      const logDate = new Date(log.createdAt);
+      if (logDate < since) continue;
+      const key = toKey(logDate);
+      const bucket = dayMap.get(key) ?? {};
+      bucket[log.eventType] = (bucket[log.eventType] ?? 0) + 1;
+      dayMap.set(key, bucket);
+    }
+
+    // Generate continuous series
+    const series: { date: string; total: number; byType: Record<string, number> }[] = [];
+    for (let i = 0; i < days; i++) {
+      const d = new Date(since.getFullYear(), since.getMonth(), since.getDate() + i);
+      const dateStr = toKey(d);
+      const byType = dayMap.get(dateStr) ?? {};
+      const total = Object.values(byType).reduce((s, v) => s + v, 0);
+      series.push({ date: dateStr, total, byType });
+    }
+
+    return {
+      series,
+      logs: logs.map((l) => ({
+        id: l.id,
+        userId: l.userId,
+        eventType: l.eventType,
+        creditsConsumed: l.creditsConsumed,
+        totalTokens: l.totalTokens,
+        model: l.model,
+        sessionId: l.sessionId,
+        createdAt: l.createdAt,
+      })),
+    };
+  }
+
+  async getTenantUserStats(tenantId: string): Promise<{
+    userId: string;
+    actionsCount: number;
+    totalTokens: number;
+    lastActionAt: string | null;
+  }[]> {
+    const org = await this.orgRepo.findOne({ where: { id: tenantId } });
+    if (!org) throw new NotFoundException('Tenant not found');
+
+    const raw = await this.usageEventRepo
+      .createQueryBuilder('e')
+      .select('e.userId', 'userId')
+      .addSelect('COUNT(*)', 'actionsCount')
+      .addSelect('COALESCE(SUM(e.totalTokens), 0)', 'totalTokens')
+      .addSelect('MAX(e.createdAt)', 'lastActionAt')
+      .where('e.orgId = :orgId', { orgId: org.clerkOrgId })
+      .andWhere('e.userId IS NOT NULL')
+      .groupBy('e.userId')
+      .orderBy('actionsCount', 'DESC')
+      .getRawMany();
+
+    return raw.map((r) => ({
+      userId: r.userId,
+      actionsCount: parseInt(r.actionsCount, 10) || 0,
+      totalTokens: parseInt(r.totalTokens, 10) || 0,
+      lastActionAt: r.lastActionAt ? new Date(r.lastActionAt).toISOString() : null,
+    }));
+  }
+
   async getActivityTrends(days = 30): Promise<{
     daily: {
       date: string;
@@ -537,16 +685,35 @@ export class SystemAdminService {
     };
   }> {
     const since = new Date();
-    since.setDate(since.getDate() - days);
+    since.setDate(since.getDate() - (days - 1));
     since.setHours(0, 0, 0, 0);
 
-    // Daily chat & token stats from usage_events
-    const usageDaily = await this.usageEventRepo
+    // Normalize date keys — MySQL DATE() may return Date objects or strings
+    const toKey = (v: unknown): string => {
+      if (v instanceof Date) {
+        return `${v.getFullYear()}-${String(v.getMonth() + 1).padStart(2, '0')}-${String(v.getDate()).padStart(2, '0')}`;
+      }
+      return String(v).slice(0, 10);
+    };
+
+    // Daily chats from chat_messages (role=human) joined with chat_sessions for orgId
+    const chatsDaily = await this.chatMsgRepo
+      .createQueryBuilder('m')
+      .innerJoin(ChatSessionEntity, 's', 's.id = m.sessionId')
+      .select('DATE(m.createdAt)', 'date')
+      .addSelect('COUNT(*)', 'chats')
+      .addSelect('COUNT(DISTINCT s.orgId)', 'activeTenants')
+      .where('m.role = :role', { role: 'human' })
+      .andWhere('m.createdAt >= :since', { since })
+      .groupBy('DATE(m.createdAt)')
+      .orderBy('date', 'ASC')
+      .getRawMany();
+
+    // Daily token usage from usage_events
+    const tokensDaily = await this.usageEventRepo
       .createQueryBuilder('e')
       .select('DATE(e.createdAt)', 'date')
-      .addSelect('COALESCE(SUM(e.creditsConsumed), 0)', 'chats')
       .addSelect('COALESCE(SUM(e.totalTokens), 0)', 'tokens')
-      .addSelect('COUNT(DISTINCT e.orgId)', 'activeTenants')
       .where('e.createdAt >= :since', { since })
       .groupBy('DATE(e.createdAt)')
       .orderBy('date', 'ASC')
@@ -561,22 +728,14 @@ export class SystemAdminService {
       .groupBy('DATE(d.createdAt)')
       .getRawMany();
 
-    // Normalize date keys — MySQL DATE() may return Date objects or strings
-    const toKey = (v: unknown): string => {
-      if (v instanceof Date) {
-        return `${v.getFullYear()}-${String(v.getMonth() + 1).padStart(2, '0')}-${String(v.getDate()).padStart(2, '0')}`;
-      }
-      return String(v).slice(0, 10);
-    };
-
-    const docsMap = new Map(docsDaily.map((d) => [toKey(d.date), parseInt(d.count, 10) || 0]));
-    const usageMap = new Map(
-      usageDaily.map((u) => [toKey(u.date), {
-        chats: parseInt(u.chats, 10) || 0,
-        tokens: parseInt(u.tokens, 10) || 0,
-        activeTenants: parseInt(u.activeTenants, 10) || 0,
+    const chatsMap = new Map(
+      chatsDaily.map((c) => [toKey(c.date), {
+        chats: parseInt(c.chats, 10) || 0,
+        activeTenants: parseInt(c.activeTenants, 10) || 0,
       }]),
     );
+    const tokensMap = new Map(tokensDaily.map((t) => [toKey(t.date), parseInt(t.tokens, 10) || 0]));
+    const docsMap = new Map(docsDaily.map((d) => [toKey(d.date), parseInt(d.count, 10) || 0]));
 
     // Build a complete date range (fill gaps with 0)
     const daily: { date: string; chats: number; tokens: number; documents: number; activeTenants: number }[] = [];
@@ -584,26 +743,31 @@ export class SystemAdminService {
     for (let i = 0; i < days; i++) {
       const d = new Date(since.getFullYear(), since.getMonth(), since.getDate() + i);
       const dateStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-      const usage = usageMap.get(dateStr);
+      const chatData = chatsMap.get(dateStr);
       daily.push({
         date: dateStr,
-        chats: usage?.chats ?? 0,
-        tokens: usage?.tokens ?? 0,
+        chats: chatData?.chats ?? 0,
+        tokens: tokensMap.get(dateStr) ?? 0,
         documents: docsMap.get(dateStr) ?? 0,
-        activeTenants: usage?.activeTenants ?? 0,
+        activeTenants: chatData?.activeTenants ?? 0,
       });
     }
+
+    // Summary: total distinct active tenants from chat_sessions
+    const totalActiveTenants = await this.chatMsgRepo
+      .createQueryBuilder('m')
+      .innerJoin(ChatSessionEntity, 's', 's.id = m.sessionId')
+      .select('COUNT(DISTINCT s.orgId)', 'count')
+      .where('m.role = :role', { role: 'human' })
+      .andWhere('m.createdAt >= :since', { since })
+      .getRawOne()
+      .then((r) => parseInt(r?.count, 10) || 0);
 
     const summary = {
       totalChats: daily.reduce((s, d) => s + d.chats, 0),
       totalTokens: daily.reduce((s, d) => s + d.tokens, 0),
       totalDocuments: daily.reduce((s, d) => s + d.documents, 0),
-      activeTenants: await this.usageEventRepo
-        .createQueryBuilder('e')
-        .select('COUNT(DISTINCT e.orgId)', 'count')
-        .where('e.createdAt >= :since', { since })
-        .getRawOne()
-        .then((r) => parseInt(r?.count, 10) || 0),
+      activeTenants: totalActiveTenants,
     };
 
     return { daily, summary };

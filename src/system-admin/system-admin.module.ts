@@ -6,6 +6,8 @@ import { DocumentEntity } from '../documents/entities/document.entity';
 import { FileEntity } from '../files/entities/file.entity';
 import { MembershipPlanEntity } from './entities/membership-plan.entity';
 import { UsageEventEntity } from '../usage/entities/usage-event.entity';
+import { ChatMessageEntity } from '../chat/entities/chat-message.entity';
+import { ChatSessionEntity } from '../chat/entities/chat-session.entity';
 import { AppConfigService } from '../config/config.service';
 import { SystemAdminService } from './system-admin.service';
 import { SystemAdminController } from './system-admin.controller';
@@ -19,6 +21,8 @@ import { SystemAdminController } from './system-admin.controller';
       FileEntity,
       MembershipPlanEntity,
       UsageEventEntity,
+      ChatMessageEntity,
+      ChatSessionEntity,
     ]),
   ],
   controllers: [SystemAdminController],

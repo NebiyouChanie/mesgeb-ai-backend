@@ -78,18 +78,36 @@ export class SystemAdminController {
     return this.service.getTenant(id);
   }
 
+  @Post('tenants')
+  createTenant(
+    @Body()
+    body: {
+      name: string;
+      description?: string;
+    },
+  ) {
+    return this.service.createTenant(body);
+  }
+
   @Patch('tenants/:id')
   updateTenant(
     @Param('id') id: string,
     @Body()
     body: {
       name?: string;
+      description?: string | null;
       isActive?: boolean;
       maxStorageBytes?: number;
       membershipPlanId?: string | null;
     },
   ) {
     return this.service.updateTenant(id, body);
+  }
+
+  @Delete('tenants/:id')
+  @HttpCode(204)
+  deleteTenant(@Param('id') id: string) {
+    return this.service.deleteTenant(id);
   }
 
   @Get('tenants/:id/usage')
@@ -107,6 +125,19 @@ export class SystemAdminController {
     },
   ) {
     return this.service.updateTenantSettings(id, body);
+  }
+
+  @Get('tenants/:id/activity')
+  getTenantActivity(
+    @Param('id') id: string,
+    @Query('days') days?: string,
+  ) {
+    return this.service.getTenantActivity(id, days ? parseInt(days, 10) || 30 : 30);
+  }
+
+  @Get('tenants/:id/user-stats')
+  getTenantUserStats(@Param('id') id: string) {
+    return this.service.getTenantUserStats(id);
   }
 
   @Get('activity')
