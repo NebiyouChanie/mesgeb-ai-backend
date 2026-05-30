@@ -521,6 +521,87 @@ export class SystemAdminService {
     };
   }
 
+  async getActivityTrends(weeks = 4): Promise<{
+    daily: {
+      date: string;
+      chats: number;
+      tokens: number;
+      documents: number;
+      activeTenants: number;
+    }[];
+    summary: {
+      totalChats: number;
+      totalTokens: number;
+      totalDocuments: number;
+      activeTenants: number;
+    };
+  }> {
+    const days = weeks * 7;
+    const since = new Date();
+    since.setDate(since.getDate() - days);
+
+    // Daily chat & token stats from usage_events
+    const usageDaily = await this.usageEventRepo
+      .createQueryBuilder('e')
+      .select('DATE(e.createdAt)', 'date')
+      .addSelect('COALESCE(SUM(e.creditsConsumed), 0)', 'chats')
+      .addSelect('COALESCE(SUM(e.totalTokens), 0)', 'tokens')
+      .addSelect('COUNT(DISTINCT e.orgId)', 'activeTenants')
+      .where('e.createdAt >= :since', { since })
+      .groupBy('DATE(e.createdAt)')
+      .orderBy('date', 'ASC')
+      .getRawMany<{ date: string; chats: string; tokens: string; activeTenants: string }>();
+
+    // Daily documents ingested
+    const docsDaily = await this.docRepo
+      .createQueryBuilder('d')
+      .select('DATE(d.createdAt)', 'date')
+      .addSelect('COUNT(*)', 'count')
+      .where('d.createdAt >= :since', { since })
+      .groupBy('DATE(d.createdAt)')
+      .getRawMany<{ date: string; count: string }>();
+
+    const docsMap = new Map(docsDaily.map((d) => [d.date, parseInt(d.count, 10) || 0]));
+
+    // Build a complete date range (fill gaps with 0)
+    const daily: { date: string; chats: number; tokens: number; documents: number; activeTenants: number }[] = [];
+    const usageMap = new Map(
+      usageDaily.map((u) => [u.date, {
+        chats: parseInt(u.chats, 10) || 0,
+        tokens: parseInt(u.tokens, 10) || 0,
+        activeTenants: parseInt(u.activeTenants, 10) || 0,
+      }]),
+    );
+
+    for (let i = 0; i < days; i++) {
+      const d = new Date(since);
+      d.setDate(since.getDate() + i);
+      const dateStr = d.toISOString().slice(0, 10);
+      const usage = usageMap.get(dateStr);
+      daily.push({
+        date: dateStr,
+        chats: usage?.chats ?? 0,
+        tokens: usage?.tokens ?? 0,
+        documents: docsMap.get(dateStr) ?? 0,
+        activeTenants: usage?.activeTenants ?? 0,
+      });
+    }
+
+    const summary = {
+      totalChats: daily.reduce((s, d) => s + d.chats, 0),
+      totalTokens: daily.reduce((s, d) => s + d.tokens, 0),
+      totalDocuments: daily.reduce((s, d) => s + d.documents, 0),
+      activeTenants: await this.usageEventRepo
+        .createQueryBuilder('e')
+        .select('COUNT(DISTINCT e.orgId)', 'count')
+        .where('e.createdAt >= :since', { since })
+        .getRawOne()
+        .then((r) => parseInt(r?.count, 10) || 0),
+    };
+
+    return { daily, summary };
+  }
+
   getSystemConfig() {
     return {
       llmModel: this.config.llmModel,

@@ -7,6 +7,7 @@ import {
   Param,
   Patch,
   Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import { OrgOptional } from '../auth/org-optional.decorator';
@@ -106,6 +107,11 @@ export class SystemAdminController {
     },
   ) {
     return this.service.updateTenantSettings(id, body);
+  }
+
+  @Get('activity')
+  getActivityTrends(@Query('weeks') weeks?: string) {
+    return this.service.getActivityTrends(weeks ? parseInt(weeks, 10) || 4 : 4);
   }
 
   @Get('config')
