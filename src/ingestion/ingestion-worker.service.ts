@@ -84,6 +84,7 @@ export class IngestionWorkerService implements OnModuleInit, OnApplicationShutdo
           orgId: doc.orgId,
           eventType: UsageEventType.EMBEDDING,
           totalTokens: result.embeddingTokensUsed,
+          model: this.config.embeddingModel,
           documentId: doc.id,
         });
       }

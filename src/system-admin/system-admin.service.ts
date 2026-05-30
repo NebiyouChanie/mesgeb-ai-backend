@@ -4,6 +4,7 @@ import {
   NotFoundException,
   ConflictException,
   BadRequestException,
+  OnModuleInit,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Not, Repository } from 'typeorm';
@@ -13,6 +14,7 @@ import { OrgMemberEntity } from '../organizations/entities/org-member.entity';
 import { DocumentEntity } from '../documents/entities/document.entity';
 import { FileEntity } from '../files/entities/file.entity';
 import { MembershipPlanEntity } from './entities/membership-plan.entity';
+import { SystemSettingsEntity } from './entities/system-settings.entity';
 import { AppConfigService } from '../config/config.service';
 import { UsageTrackingService } from '../usage/usage-tracking.service';
 import { UsageEventEntity } from '../usage/entities/usage-event.entity';
@@ -79,6 +81,7 @@ export interface TenantDetail {
   usage: {
     usedCredits: number;
     usedTokens: number;
+    usedCostUsd: number;
     monthlyCreditsLimit: number;
     periodStart: string | null;
   } | null;
@@ -87,7 +90,7 @@ export interface TenantDetail {
 // ─── Service ────────────────────────────────────────────────────────────────
 
 @Injectable()
-export class SystemAdminService {
+export class SystemAdminService implements OnModuleInit {
   private readonly logger = new Logger(SystemAdminService.name);
 
   constructor(
@@ -101,6 +104,8 @@ export class SystemAdminService {
     private readonly fileRepo: Repository<FileEntity>,
     @InjectRepository(MembershipPlanEntity)
     private readonly planRepo: Repository<MembershipPlanEntity>,
+    @InjectRepository(SystemSettingsEntity)
+    private readonly settingsRepo: Repository<SystemSettingsEntity>,
     @InjectRepository(UsageEventEntity)
     private readonly usageEventRepo: Repository<UsageEventEntity>,
     @InjectRepository(ChatMessageEntity)
@@ -110,6 +115,42 @@ export class SystemAdminService {
     private readonly config: AppConfigService,
     private readonly usageTracking: UsageTrackingService,
   ) {}
+
+  /** Load DB settings into AppConfigService static cache on startup. */
+  async onModuleInit(): Promise<void> {
+    await this.loadSystemSettings();
+  }
+
+  private async loadSystemSettings(): Promise<void> {
+    try {
+      const row = await this.settingsRepo.findOne({ where: {} });
+      if (row) {
+        AppConfigService.setDbOverrides({
+          llmModel: row.llmModel,
+          embeddingModel: row.embeddingModel,
+          vlmModel: row.vlmModel,
+          faithfulnessModel: row.faithfulnessModel,
+          cohereRerankModel: row.cohereRerankModel,
+          vlmEnabled: row.vlmEnabled,
+          faithfulnessCheckEnabled: row.faithfulnessCheckEnabled,
+          cohereEnabled: row.cohereEnabled,
+          scanPreprocessingEnabled: row.scanPreprocessingEnabled,
+          parentChunkSize: row.parentChunkSize,
+          parentChunkOverlap: row.parentChunkOverlap,
+          childChunkSize: row.childChunkSize,
+          childChunkOverlap: row.childChunkOverlap,
+          topKRetrieval: row.topKRetrieval,
+          topNToLLM: row.topNToLLM,
+          minChunkScore: row.minChunkScore,
+          rerankerMinScore: row.rerankerMinScore,
+          modelPrices: row.modelPrices,
+        });
+        this.logger.log('System settings loaded from database');
+      }
+    } catch (err) {
+      this.logger.warn(`Could not load system settings from DB: ${(err as Error).message}`);
+    }
+  }
 
   // ─── Plans ──────────────────────────────────────────────────────────────
 
@@ -466,12 +507,14 @@ export class SystemAdminService {
         ? {
             usedCredits: tenantUsage.usedCredits,
             usedTokens: tenantUsage.usedTokens,
+            usedCostUsd: Number(tenantUsage.usedCostUsd) || 0,
             monthlyCreditsLimit: org.membershipPlan?.monthlyCredits ?? -1,
             periodStart: tenantUsage.periodStart,
           }
         : {
             usedCredits: 0,
             usedTokens: 0,
+            usedCostUsd: 0,
             monthlyCreditsLimit: org.membershipPlan?.monthlyCredits ?? -1,
             periodStart: null,
           },
@@ -536,7 +579,7 @@ export class SystemAdminService {
   }
 
   async getTenantUsageBreakdown(tenantId: string): Promise<{
-    byEventType: { eventType: string; count: number; totalTokens: number; totalCredits: number }[];
+    byEventType: { eventType: string; count: number; totalTokens: number; totalCredits: number; totalCost: number }[];
     recentEvents: UsageEventEntity[];
   }> {
     const org = await this.orgRepo.findOne({ where: { id: tenantId } });
@@ -552,6 +595,7 @@ export class SystemAdminService {
         .addSelect('COUNT(*)', 'count')
         .addSelect('COALESCE(SUM(e.totalTokens), 0)', 'totalTokens')
         .addSelect('COALESCE(SUM(e.creditsConsumed), 0)', 'totalCredits')
+        .addSelect('COALESCE(SUM(e.costUsd), 0)', 'totalCost')
         .where('e.orgId = :orgId', { orgId: org.clerkOrgId })
         .andWhere('e.createdAt >= :periodStart', { periodStart })
         .groupBy('e.eventType')
@@ -570,6 +614,7 @@ export class SystemAdminService {
         count: parseInt(r.count, 10) || 0,
         totalTokens: parseInt(r.totalTokens, 10) || 0,
         totalCredits: parseInt(r.totalCredits, 10) || 0,
+        totalCost: parseFloat(r.totalCost) || 0,
       })),
       recentEvents,
     };
@@ -583,6 +628,7 @@ export class SystemAdminService {
       eventType: string;
       creditsConsumed: number;
       totalTokens: number | null;
+      costUsd: number;
       model: string | null;
       sessionId: string | null;
       createdAt: Date;
@@ -633,6 +679,7 @@ export class SystemAdminService {
         eventType: l.eventType,
         creditsConsumed: l.creditsConsumed,
         totalTokens: l.totalTokens,
+        costUsd: Number(l.costUsd) || 0,
         model: l.model,
         sessionId: l.sessionId,
         createdAt: l.createdAt,
@@ -644,6 +691,7 @@ export class SystemAdminService {
     userId: string;
     actionsCount: number;
     totalTokens: number;
+    totalCost: number;
     lastActionAt: string | null;
   }[]> {
     const org = await this.orgRepo.findOne({ where: { id: tenantId } });
@@ -654,6 +702,7 @@ export class SystemAdminService {
       .select('e.userId', 'userId')
       .addSelect('COUNT(*)', 'actionsCount')
       .addSelect('COALESCE(SUM(e.totalTokens), 0)', 'totalTokens')
+      .addSelect('COALESCE(SUM(e.costUsd), 0)', 'totalCost')
       .addSelect('MAX(e.createdAt)', 'lastActionAt')
       .where('e.orgId = :orgId', { orgId: org.clerkOrgId })
       .andWhere('e.userId IS NOT NULL')
@@ -665,6 +714,7 @@ export class SystemAdminService {
       userId: r.userId,
       actionsCount: parseInt(r.actionsCount, 10) || 0,
       totalTokens: parseInt(r.totalTokens, 10) || 0,
+      totalCost: parseFloat(r.totalCost) || 0,
       lastActionAt: r.lastActionAt ? new Date(r.lastActionAt).toISOString() : null,
     }));
   }
@@ -784,6 +834,7 @@ export class SystemAdminService {
       faithfulnessCheckEnabled: this.config.faithfulnessCheckEnabled,
       faithfulnessModel: this.config.faithfulnessModel,
       parentChunkSize: this.config.parentChunkSize,
+      parentChunkOverlap: this.config.parentChunkOverlap,
       childChunkSize: this.config.childChunkSize,
       childChunkOverlap: this.config.childChunkOverlap,
       topKRetrieval: this.config.topKRetrieval,
@@ -791,6 +842,68 @@ export class SystemAdminService {
       minChunkScore: this.config.minChunkScore,
       rerankerMinScore: this.config.rerankerMinScore,
       scanPreprocessingEnabled: this.config.scanPreprocessingEnabled,
+      modelPrices: this.config.modelPrices,
     };
+  }
+
+  async updateSystemConfig(patch: {
+    llmModel?: string;
+    embeddingModel?: string;
+    vlmModel?: string;
+    faithfulnessModel?: string;
+    cohereRerankModel?: string;
+    vlmEnabled?: boolean;
+    faithfulnessCheckEnabled?: boolean;
+    cohereEnabled?: boolean;
+    scanPreprocessingEnabled?: boolean;
+    parentChunkSize?: number;
+    parentChunkOverlap?: number;
+    childChunkSize?: number;
+    childChunkOverlap?: number;
+    topKRetrieval?: number;
+    topNToLLM?: number;
+    minChunkScore?: number;
+    rerankerMinScore?: number;
+    modelPrices?: Record<string, { input: number; output: number }>;
+  }): Promise<ReturnType<SystemAdminService['getSystemConfig']>> {
+    // Find or create the single settings row
+    let row = await this.settingsRepo.findOne({ where: {} });
+    if (!row) {
+      row = this.settingsRepo.create({});
+      row = await this.settingsRepo.save(row);
+    }
+
+    // Apply each field from the patch
+    if (patch.llmModel !== undefined) row.llmModel = patch.llmModel;
+    if (patch.embeddingModel !== undefined) row.embeddingModel = patch.embeddingModel;
+    if (patch.vlmModel !== undefined) row.vlmModel = patch.vlmModel;
+    if (patch.faithfulnessModel !== undefined) row.faithfulnessModel = patch.faithfulnessModel;
+    if (patch.cohereRerankModel !== undefined) row.cohereRerankModel = patch.cohereRerankModel;
+    if (patch.vlmEnabled !== undefined) row.vlmEnabled = patch.vlmEnabled;
+    if (patch.faithfulnessCheckEnabled !== undefined) row.faithfulnessCheckEnabled = patch.faithfulnessCheckEnabled;
+    if (patch.cohereEnabled !== undefined) row.cohereEnabled = patch.cohereEnabled;
+    if (patch.scanPreprocessingEnabled !== undefined) row.scanPreprocessingEnabled = patch.scanPreprocessingEnabled;
+    if (patch.parentChunkSize !== undefined) row.parentChunkSize = patch.parentChunkSize;
+    if (patch.parentChunkOverlap !== undefined) row.parentChunkOverlap = patch.parentChunkOverlap;
+    if (patch.childChunkSize !== undefined) row.childChunkSize = patch.childChunkSize;
+    if (patch.childChunkOverlap !== undefined) row.childChunkOverlap = patch.childChunkOverlap;
+    if (patch.topKRetrieval !== undefined) row.topKRetrieval = patch.topKRetrieval;
+    if (patch.topNToLLM !== undefined) row.topNToLLM = patch.topNToLLM;
+    if (patch.minChunkScore !== undefined) row.minChunkScore = patch.minChunkScore;
+    if (patch.rerankerMinScore !== undefined) row.rerankerMinScore = patch.rerankerMinScore;
+    if (patch.modelPrices !== undefined) row.modelPrices = patch.modelPrices;
+
+    await this.settingsRepo.save(row);
+
+    // Refresh the in-memory cache
+    await this.loadSystemSettings();
+
+    // Also refresh pricing in UsageTrackingService if modelPrices changed
+    if (patch.modelPrices !== undefined) {
+      this.usageTracking.refreshPrices();
+    }
+
+    this.logger.log('System settings updated');
+    return this.getSystemConfig();
   }
 }

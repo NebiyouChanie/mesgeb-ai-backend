@@ -55,14 +55,52 @@ if (
   );
 }
 
+/**
+ * DB-backed overrides for runtime-editable settings.
+ * Populated by SystemAdminService.loadSystemSettings() at startup.
+ * NULL values are ignored (env var / hardcoded default used instead).
+ */
+interface DbOverrides {
+  llmModel?: string | null;
+  embeddingModel?: string | null;
+  vlmModel?: string | null;
+  faithfulnessModel?: string | null;
+  cohereRerankModel?: string | null;
+  vlmEnabled?: boolean | null;
+  faithfulnessCheckEnabled?: boolean | null;
+  cohereEnabled?: boolean | null;
+  scanPreprocessingEnabled?: boolean | null;
+  parentChunkSize?: number | null;
+  parentChunkOverlap?: number | null;
+  childChunkSize?: number | null;
+  childChunkOverlap?: number | null;
+  topKRetrieval?: number | null;
+  topNToLLM?: number | null;
+  minChunkScore?: number | null;
+  rerankerMinScore?: number | null;
+  modelPrices?: Record<string, { input: number; output: number }> | null;
+}
+
 @Injectable()
 export class AppConfigService {
   private readonly logger = new Logger(AppConfigService.name);
+
+  /** Static cache — set once on startup, updated on PATCH. */
+  private static db: DbOverrides = {};
+
+  static setDbOverrides(overrides: DbOverrides): void {
+    AppConfigService.db = overrides;
+  }
+
+  private get db(): DbOverrides {
+    return AppConfigService.db;
+  }
+
   // ─── LLM ───────────────────────────────────────────────────────────────────
   get googleApiKey(): string | undefined {
     return process.env.GOOGLE_API_KEY;
   }
-  
+
   get deepseekApiKey(): string | undefined {
     return process.env.DEEPSEEK_API_KEY;
   }
@@ -80,11 +118,11 @@ export class AppConfigService {
   }
 
   get llmModel(): string {
-    return process.env.LLM_MODEL ?? 'gemma-3-4b';
+    return this.db.llmModel ?? process.env.LLM_MODEL ?? 'gemma-3-4b';
   }
 
   get embeddingModel(): string {
-    return process.env.EMBEDDING_MODEL ?? 'gemini-embedding-001';
+    return this.db.embeddingModel ?? process.env.EMBEDDING_MODEL ?? 'gemini-embedding-001';
   }
 
   // ─── Weaviate ──────────────────────────────────────────────────────────────
@@ -118,19 +156,19 @@ export class AppConfigService {
   }
 
   get parentChunkSize(): number {
-    return parseInt(process.env.PARENT_CHUNK_SIZE ?? '2500', 10);
+    return this.db.parentChunkSize ?? parseInt(process.env.PARENT_CHUNK_SIZE ?? '2500', 10);
   }
 
   get parentChunkOverlap(): number {
-    return parseInt(process.env.PARENT_CHUNK_OVERLAP ?? '200', 10);
+    return this.db.parentChunkOverlap ?? parseInt(process.env.PARENT_CHUNK_OVERLAP ?? '200', 10);
   }
 
   get childChunkSize(): number {
-    return parseInt(process.env.CHILD_CHUNK_SIZE ?? '500', 10);
+    return this.db.childChunkSize ?? parseInt(process.env.CHILD_CHUNK_SIZE ?? '500', 10);
   }
 
   get childChunkOverlap(): number {
-    return parseInt(process.env.CHILD_CHUNK_OVERLAP ?? '50', 10);
+    return this.db.childChunkOverlap ?? parseInt(process.env.CHILD_CHUNK_OVERLAP ?? '50', 10);
   }
 
   /** Log a warning when a single record exceeds this size (chars). */
@@ -149,20 +187,21 @@ export class AppConfigService {
   }
 
   get topKRetrieval(): number {
-    return parseInt(process.env.TOP_K_RETRIEVAL ?? '5', 10);
+    return this.db.topKRetrieval ?? parseInt(process.env.TOP_K_RETRIEVAL ?? '5', 10);
   }
 
   get minChunkScore(): number {
-    return parseFloat(process.env.MIN_CHUNK_SCORE ?? '0.55');
+    return this.db.minChunkScore ?? parseFloat(process.env.MIN_CHUNK_SCORE ?? '0.55');
   }
 
   // ─── VLM ───────────────────────────────────────────────────────────────────
   get vlmEnabled(): boolean {
+    if (this.db.vlmEnabled != null) return this.db.vlmEnabled;
     return process.env.VLM_ENABLED?.toLowerCase() !== 'false';
   }
 
   get vlmModel(): string {
-    return process.env.VLM_MODEL ?? 'gemini-2.0-flash';
+    return this.db.vlmModel ?? process.env.VLM_MODEL ?? 'gemini-2.0-flash';
   }
 
   get vlmBatchSize(): number {
@@ -188,6 +227,7 @@ export class AppConfigService {
 
   // ─── Cohere ────────────────────────────────────────────────────────────────
   get cohereEnabled(): boolean {
+    if (this.db.cohereEnabled != null) return this.db.cohereEnabled;
     return process.env.COHERE_ENABLED?.toLowerCase() === 'true';
   }
 
@@ -196,16 +236,11 @@ export class AppConfigService {
   }
 
   get cohereRerankModel(): string {
-    return process.env.COHERE_RERANK_MODEL ?? 'rerank-multilingual-v3.0';
+    return this.db.cohereRerankModel ?? process.env.COHERE_RERANK_MODEL ?? 'rerank-multilingual-v3.0';
   }
 
-  /**
-   * Minimum Cohere relevance score for a chunk to survive the rerank gate.
-   * Replaces the old hard-coded `THRESHOLD = 0.3` inside RerankerService.
-   * `rerankScore` is comparable across queries, so a tuned global value is viable.
-   */
   get rerankerMinScore(): number {
-    return parseFloat(process.env.RERANKER_MIN_SCORE ?? '0.5');
+    return this.db.rerankerMinScore ?? parseFloat(process.env.RERANKER_MIN_SCORE ?? '0.5');
   }
 
   /** How many parent chunks to retrieve from Weaviate before reranking. */
@@ -215,16 +250,17 @@ export class AppConfigService {
 
   /** Hard cap on the number of chunks shown to the LLM per tool call. */
   get topNToLLM(): number {
-    return parseInt(process.env.TOP_N_TO_LLM ?? '8', 10);
+    return this.db.topNToLLM ?? parseInt(process.env.TOP_N_TO_LLM ?? '8', 10);
   }
 
   // ─── Faithfulness checker ─────────────────────────────────────────────────
   get faithfulnessCheckEnabled(): boolean {
+    if (this.db.faithfulnessCheckEnabled != null) return this.db.faithfulnessCheckEnabled;
     return process.env.FAITHFULNESS_CHECK_ENABLED?.toLowerCase() === 'true';
   }
 
   get faithfulnessModel(): string {
-    return process.env.FAITHFULNESS_MODEL ?? 'gemini-2.5-flash';
+    return this.db.faithfulnessModel ?? process.env.FAITHFULNESS_MODEL ?? 'gemini-2.5-flash';
   }
 
   // ─── Langfuse ──────────────────────────────────────────────────────────────
@@ -237,21 +273,18 @@ export class AppConfigService {
   }
 
   // ─── Scan preprocessing ────────────────────────────────────────────────────
-  /**
-   * Whether to apply image preprocessing (background subtraction, contrast
-   * stretch, bilateral filter, sharpen) before sending images to the VLM.
-   * Enabled by default — set SCAN_PREPROCESSING_ENABLED=false to disable.
-   */
   get scanPreprocessingEnabled(): boolean {
+    if (this.db.scanPreprocessingEnabled != null) return this.db.scanPreprocessingEnabled;
     return process.env.SCAN_PREPROCESSING_ENABLED?.toLowerCase() !== 'false';
+  }
+
+  // ─── Model pricing ────────────────────────────────────────────────────────
+  get modelPrices(): Record<string, { input: number; output: number }> | null {
+    return this.db.modelPrices ?? null;
   }
 
   // ─── Validation ────────────────────────────────────────────────────────────
 
-  /**
-   * Kept for backwards compatibility with main.ts — actual validation
-   * happens at module load time (top-level zod check above).
-   */
   validate(): void {
     this.logger.log('Environment validation passed');
   }

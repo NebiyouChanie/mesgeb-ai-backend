@@ -46,6 +46,10 @@ export class UsageEventEntity {
   @Column({ type: 'varchar', length: 100, nullable: true })
   model: string | null;
 
+  /** Estimated cost in USD computed at tracking time from model pricing. */
+  @Column({ type: 'decimal', precision: 10, scale: 6, default: 0 })
+  costUsd: number;
+
   @Column({ type: 'varchar', length: 255, nullable: true })
   sessionId: string | null;
 

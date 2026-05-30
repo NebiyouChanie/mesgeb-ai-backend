@@ -149,4 +149,31 @@ export class SystemAdminController {
   getSystemConfig() {
     return this.service.getSystemConfig();
   }
+
+  @Patch('config')
+  updateSystemConfig(
+    @Body()
+    body: {
+      llmModel?: string;
+      embeddingModel?: string;
+      vlmModel?: string;
+      faithfulnessModel?: string;
+      cohereRerankModel?: string;
+      vlmEnabled?: boolean;
+      faithfulnessCheckEnabled?: boolean;
+      cohereEnabled?: boolean;
+      scanPreprocessingEnabled?: boolean;
+      parentChunkSize?: number;
+      parentChunkOverlap?: number;
+      childChunkSize?: number;
+      childChunkOverlap?: number;
+      topKRetrieval?: number;
+      topNToLLM?: number;
+      minChunkScore?: number;
+      rerankerMinScore?: number;
+      modelPrices?: Record<string, { input: number; output: number }>;
+    },
+  ) {
+    return this.service.updateSystemConfig(body);
+  }
 }

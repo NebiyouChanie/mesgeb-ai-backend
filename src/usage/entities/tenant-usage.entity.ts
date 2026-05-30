@@ -22,6 +22,10 @@ export class TenantUsageEntity {
   @Column({ type: 'int', default: 0 })
   usedTokens: number;
 
+  /** Monthly estimated cost in USD — reset on the 1st. */
+  @Column({ type: 'decimal', precision: 10, scale: 6, default: 0 })
+  usedCostUsd: number;
+
   /** Start of the current billing period. */
   @Column({ type: 'date' })
   periodStart: string;
