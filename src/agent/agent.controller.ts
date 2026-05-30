@@ -9,6 +9,7 @@ import {
   MessageEvent,
   Header,
   ParseIntPipe,
+  UseGuards,
 } from '@nestjs/common';
 import { Observable } from 'rxjs';
 import { AgentService } from './agent.service';
@@ -19,6 +20,7 @@ import { GetAuth } from '../auth/get-auth.decorator';
 import type { AuthInfo } from '../auth/auth.types';
 import { RequirePermission } from '../auth/require-permission.decorator';
 import { Permission } from '../auth/permissions';
+import { UsageLimitGuard } from '../auth/usage-limit.guard';
 
 @RequirePermission(Permission.VIEW)
 @Controller('chat')
@@ -32,6 +34,7 @@ export class AgentController {
 
   // Step 1: Start the chat — saves the message, begins generation in background
   @Post()
+  @UseGuards(UsageLimitGuard)
   async chat(
     @Body() body: ChatRequestDto,
     @GetAuth() auth: AuthInfo,

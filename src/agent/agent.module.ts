@@ -13,9 +13,10 @@ import { SharedModule } from '../shared/shared.module';
 import { VectorstoreModule } from '../vectorstore/vectorstore.module';
 import { DocumentsModule } from '../documents/documents.module';
 import { ChatModule } from '../chat/chat.module';
-
+import { OrganizationsModule } from '../organizations/organizations.module';
+import { UsageLimitGuard } from '../auth/usage-limit.guard';
 @Module({
-  imports: [SharedModule, VectorstoreModule, DocumentsModule, ChatModule],
+  imports: [SharedModule, VectorstoreModule, DocumentsModule, ChatModule, OrganizationsModule],
   controllers: [AgentController],
   providers: [
     AgentService,
@@ -27,6 +28,7 @@ import { ChatModule } from '../chat/chat.module';
     FindDocumentTool,
     PlotChartTool,
     FinalAnswerTool,
+    UsageLimitGuard,
   ],
   exports: [AgentService],
 })
