@@ -6,6 +6,9 @@ import { IngestionService } from './ingestion.service';
 import { LangchainService } from '../shared/llm/langchain.service';
 import { LangfuseService } from '../shared/langfuse/langfuse.service';
 import { HitlService } from '../hitl/hitl.service';
+import { UsageTrackingService } from '../usage/usage-tracking.service';
+import { UsageEventType } from '../usage/entities/usage-event.entity';
+import { AppConfigService } from '../config/config.service';
 
 @Injectable()
 export class IngestionWorkerService implements OnModuleInit, OnApplicationShutdown {
@@ -21,6 +24,8 @@ export class IngestionWorkerService implements OnModuleInit, OnApplicationShutdo
     private readonly langfuseService: LangfuseService,
     @Inject(forwardRef(() => HitlService))
     private readonly hitlService: HitlService,
+    private readonly usageTracking: UsageTrackingService,
+    private readonly config: AppConfigService,
   ) {}
 
   onModuleInit(): void {
@@ -73,8 +78,18 @@ export class IngestionWorkerService implements OnModuleInit, OnApplicationShutdo
       await this.docService.markIngested(doc.id, result.chunkCount, result.chunkingStrategy, result.recordCount, result.embeddingTokensUsed);
       this.logger.log(`Document ${doc.id} ingested: ${result.chunkCount} chunks`);
 
+      // Track embedding token usage
+      if (result.embeddingTokensUsed > 0 && doc.orgId) {
+        this.usageTracking.trackUsage({
+          orgId: doc.orgId,
+          eventType: UsageEventType.EMBEDDING,
+          totalTokens: result.embeddingTokensUsed,
+          documentId: doc.id,
+        });
+      }
+
       if (result.extractedPreview) {
-        this.autoAnalyzeAsync(doc.id, result.extractedPreview);
+        this.autoAnalyzeAsync(doc.id, result.extractedPreview, doc.orgId);
       }
     } catch (error) {
       this.logger.error(`Document ${doc.id} ingestion failed: ${(error as Error).message}`);
@@ -87,7 +102,7 @@ export class IngestionWorkerService implements OnModuleInit, OnApplicationShutdo
    * and the document type — all in one shot.
    * Public so HitlController can also trigger this after HITL confirm.
    */
-  autoAnalyzeAsync(docId: string, textPreview: string): void {
+  autoAnalyzeAsync(docId: string, textPreview: string, orgId?: string | null): void {
     const trace = this.langfuseService.createIngestionTrace(docId, 'auto-analysis');
     const handler = this.langfuseService.getCallbackHandler(trace, 'auto-analyze');
 
@@ -108,6 +123,21 @@ export class IngestionWorkerService implements OnModuleInit, OnApplicationShutdo
         { callbacks: [handler] },
       )
       .then((response) => {
+        // Track token usage (fire-and-forget)
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const usage = (response as any).usage_metadata;
+        if (usage && orgId) {
+          this.usageTracking.trackUsage({
+            orgId,
+            eventType: UsageEventType.INGESTION_ANALYSIS,
+            inputTokens: usage.input_tokens ?? null,
+            outputTokens: usage.output_tokens ?? null,
+            totalTokens: usage.total_tokens ?? null,
+            model: this.config.llmModel,
+            documentId: docId,
+          });
+        }
+
         const raw = typeof response.content === 'string' ? response.content : '';
         const match = raw.match(/\{[\s\S]*\}/);
         if (!match) return;

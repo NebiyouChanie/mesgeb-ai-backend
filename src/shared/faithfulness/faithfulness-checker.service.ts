@@ -4,6 +4,8 @@ import { SystemMessage, HumanMessage } from '@langchain/core/messages';
 import { AppConfigService } from '../../config/config.service';
 import { LangchainService } from '../llm/langchain.service';
 import { LangfuseService } from '../langfuse/langfuse.service';
+import { UsageTrackingService } from '../../usage/usage-tracking.service';
+import { UsageEventType } from '../../usage/entities/usage-event.entity';
 import { ModelIdentifier } from '../llm/model.types';
 import type { AnswerSource } from '../../agent/graph/state';
 
@@ -22,6 +24,7 @@ export class FaithfulnessCheckerService {
     private readonly langchain: LangchainService,
     private readonly langfuse: LangfuseService,
     private readonly config: AppConfigService,
+    private readonly usageTracking: UsageTrackingService,
   ) {}
 
   /**
@@ -33,11 +36,12 @@ export class FaithfulnessCheckerService {
     answer: string,
     sources: AnswerSource[],
     traceId?: string,
+    orgId?: string | null,
   ): void {
     if (!this.config.faithfulnessCheckEnabled) return;
     if (!answer || sources.length === 0) return;
 
-    this.runCheck(question, answer, sources, traceId).catch((err) =>
+    this.runCheck(question, answer, sources, traceId, orgId).catch((err) =>
       this.logger.warn(`Faithfulness check failed: ${err.message}`),
     );
   }
@@ -47,6 +51,7 @@ export class FaithfulnessCheckerService {
     answer: string,
     sources: AnswerSource[],
     traceId?: string,
+    orgId?: string | null,
   ): Promise<void> {
     const llm = this.langchain.getModel(
       (this.config.faithfulnessModel as ModelIdentifier) ?? ModelIdentifier.GEMINI_2_5_FLASH,
@@ -69,6 +74,20 @@ export class FaithfulnessCheckerService {
         `Question: ${question}\n\nSources:\n${context}\n\nAnswer:\n${answer}`,
       ),
     ]);
+
+    // Track token usage (fire-and-forget)
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const usage = (response as any).usage_metadata;
+    if (usage && orgId) {
+      this.usageTracking.trackUsage({
+        orgId,
+        eventType: UsageEventType.FAITHFULNESS_CHECK,
+        inputTokens: usage.input_tokens ?? null,
+        outputTokens: usage.output_tokens ?? null,
+        totalTokens: usage.total_tokens ?? null,
+        model: (this.config.faithfulnessModel as string) ?? 'gemini-2.5-flash',
+      });
+    }
 
     const raw = typeof response.content === 'string' ? response.content : '';
     const match = raw.match(/\{[\s\S]*\}/);

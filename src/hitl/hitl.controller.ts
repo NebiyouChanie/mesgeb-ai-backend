@@ -131,7 +131,7 @@ export class HitlController {
 
     // 3. Auto-analysis — fire-and-forget, same as the non-HITL path
     if (result.extractedPreview) {
-      this.ingestionWorker.autoAnalyzeAsync(documentId, result.extractedPreview);
+      this.ingestionWorker.autoAnalyzeAsync(documentId, result.extractedPreview, auth.orgId);
     }
 
     return {

@@ -9,6 +9,8 @@ import { ChatHistoryService } from '../chat/chat-history.service';
 import { ConversationSummarizerService } from '../chat/conversation-summarizer.service';
 import { LangfuseService, LangfuseTrace } from '../shared/langfuse/langfuse.service';
 import { FaithfulnessCheckerService } from '../shared/faithfulness/faithfulness-checker.service';
+import { UsageTrackingService } from '../usage/usage-tracking.service';
+import { UsageEventType } from '../usage/entities/usage-event.entity';
 import type { AuthInfo } from '../auth/auth.types';
 import { AgentGraphBuilder } from './graph/graph';
 import {
@@ -38,6 +40,7 @@ export class AgentService implements OnApplicationShutdown {
     private readonly summarizer: ConversationSummarizerService,
     private readonly langfuseService: LangfuseService,
     private readonly faithfulnessChecker: FaithfulnessCheckerService,
+    private readonly usageTracking: UsageTrackingService,
   ) {}
 
   onApplicationShutdown(): void {
@@ -100,7 +103,7 @@ export class AgentService implements OnApplicationShutdown {
     );
 
     // Fire-and-forget faithfulness check — does not block the response
-    this.faithfulnessChecker.checkAsync(question, answer, citedSources, syncTrace?.id);
+    this.faithfulnessChecker.checkAsync(question, answer, citedSources, syncTrace?.id, auth.orgId);
 
     await this.historyService.saveMessage(resolvedSessionId, 'human', question);
     if (isNewSession) {
@@ -114,6 +117,8 @@ export class AgentService implements OnApplicationShutdown {
       undefined,
       { unverified },
     );
+
+    this.trackChatUsage(auth, resolvedSessionId, finalState.messages);
 
     await this.langfuseService.flush();
 
@@ -217,7 +222,7 @@ export class AgentService implements OnApplicationShutdown {
       );
 
       // Fire-and-forget faithfulness check — does not block the stream
-      this.faithfulnessChecker.checkAsync(question, answer, citedSources, trace?.id);
+      this.faithfulnessChecker.checkAsync(question, answer, citedSources, trace?.id, auth.orgId);
 
       subject.next({
         data: JSON.stringify({ type: 'sources', data: citedSources, unverified }),
@@ -236,6 +241,8 @@ export class AgentService implements OnApplicationShutdown {
         trace?.id,
         { unverified },
       );
+
+      this.trackChatUsage(auth, sessionId, finalState.messages);
 
       this.logger.log(
         `Stream complete. Cited sources: ${citedSources.length} (unverified=${unverified}, retrieved=${sourcesThisTurn.length})`,
@@ -338,5 +345,53 @@ export class AgentService implements OnApplicationShutdown {
   private extractAnswer(messages: BaseMessage[]): string {
     const lastAI = [...messages].reverse().find((m): m is AIMessage => m instanceof AIMessage);
     return typeof lastAI?.content === 'string' ? lastAI.content : '';
+  }
+
+  /**
+   * Sums usage_metadata across all AI messages in the final state.
+   * The graph may invoke the generalist node multiple times in a single turn
+   * (tool-call loops), so we aggregate across all AI messages.
+   */
+  private extractTotalUsage(messages: BaseMessage[]): {
+    inputTokens: number;
+    outputTokens: number;
+    totalTokens: number;
+  } {
+    let inputTokens = 0;
+    let outputTokens = 0;
+    let totalTokens = 0;
+
+    for (const msg of messages) {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const usage = (msg as any).usage_metadata;
+      if (usage) {
+        inputTokens += usage.input_tokens ?? 0;
+        outputTokens += usage.output_tokens ?? 0;
+        totalTokens += usage.total_tokens ?? 0;
+      }
+    }
+
+    return { inputTokens, outputTokens, totalTokens };
+  }
+
+  /** Fire-and-forget usage tracking for a chat interaction. */
+  private trackChatUsage(
+    auth: AuthInfo,
+    sessionId: string,
+    messages: BaseMessage[],
+  ): void {
+    if (!auth.orgId) return;
+    const usage = this.extractTotalUsage(messages);
+    this.usageTracking.trackUsage({
+      orgId: auth.orgId,
+      userId: auth.userId,
+      eventType: UsageEventType.CHAT,
+      creditsConsumed: 1,
+      inputTokens: usage.inputTokens || null,
+      outputTokens: usage.outputTokens || null,
+      totalTokens: usage.totalTokens || null,
+      model: this.config.llmModel,
+      sessionId,
+    });
   }
 }

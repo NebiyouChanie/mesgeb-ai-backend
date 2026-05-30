@@ -5,6 +5,9 @@ import { AIMessage, BaseMessage, HumanMessage, SystemMessage } from '@langchain/
 import { ChatSessionEntity } from './entities/chat-session.entity';
 import { ChatMessageEntity } from './entities/chat-message.entity';
 import { LangchainService } from '../shared/llm/langchain.service';
+import { UsageTrackingService } from '../usage/usage-tracking.service';
+import { UsageEventType } from '../usage/entities/usage-event.entity';
+import { AppConfigService } from '../config/config.service';
 
 @Injectable()
 export class ConversationSummarizerService {
@@ -19,6 +22,8 @@ export class ConversationSummarizerService {
     @InjectRepository(ChatMessageEntity)
     private readonly messageRepo: Repository<ChatMessageEntity>,
     private readonly langchain: LangchainService,
+    private readonly usageTracking: UsageTrackingService,
+    private readonly config: AppConfigService,
   ) {}
 
   /**
@@ -93,6 +98,24 @@ export class ConversationSummarizerService {
       ),
       new HumanMessage(userPrompt),
     ]);
+
+    // Track usage (fire-and-forget, orgId looked up from session)
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const usage = (response as any).usage_metadata;
+    if (usage && messages.length > 0) {
+      const session = await this.sessionRepo.findOneBy({ id: messages[0].sessionId });
+      if (session?.orgId) {
+        this.usageTracking.trackUsage({
+          orgId: session.orgId,
+          eventType: UsageEventType.SUMMARIZATION,
+          inputTokens: usage.input_tokens ?? null,
+          outputTokens: usage.output_tokens ?? null,
+          totalTokens: usage.total_tokens ?? null,
+          model: this.config.llmModel,
+          sessionId: session.id,
+        });
+      }
+    }
 
     return typeof response.content === 'string' ? response.content.trim() : '';
   }
