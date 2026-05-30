@@ -1,5 +1,6 @@
 import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
+import { ScheduleModule } from '@nestjs/schedule';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { APP_GUARD } from '@nestjs/core';
 import { AppConfigModule } from './config/config.module';
@@ -30,10 +31,14 @@ import { SystemAdminModule } from './system-admin/system-admin.module';
 import { OrganizationEntity } from './organizations/entities/organization.entity';
 import { OrgMemberEntity } from './organizations/entities/org-member.entity';
 import { MembershipPlanEntity } from './system-admin/entities/membership-plan.entity';
+import { UsageEventEntity } from './usage/entities/usage-event.entity';
+import { TenantUsageEntity } from './usage/entities/tenant-usage.entity';
+import { UsageModule } from './usage/usage.module';
 
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
+    ScheduleModule.forRoot(),
     TypeOrmModule.forRoot({
       type: 'mysql',
       host: process.env.DB_HOST ?? 'localhost',
@@ -52,6 +57,8 @@ import { MembershipPlanEntity } from './system-admin/entities/membership-plan.en
         OrganizationEntity,
         OrgMemberEntity,
         MembershipPlanEntity,
+        UsageEventEntity,
+        TenantUsageEntity,
       ],
       synchronize: true, // auto-creates tables — fine for MVP, disable in production
     }),
@@ -69,6 +76,7 @@ import { MembershipPlanEntity } from './system-admin/entities/membership-plan.en
     TranscriptionModule,
     OrganizationsModule,
     SystemAdminModule,
+    UsageModule,
   ],
   controllers: [HealthzController],
   providers: [

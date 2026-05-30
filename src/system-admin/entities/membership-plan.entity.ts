@@ -29,6 +29,10 @@ export class MembershipPlanEntity {
   @Column({ type: 'int', default: -1 })
   maxMembers: number;
 
+  /** Monthly credit limit. -1 = unlimited. */
+  @Column({ type: 'int', default: -1 })
+  monthlyCredits: number;
+
   /** Whether this plan is auto-assigned to new tenants. */
   @Column({ default: false })
   isDefault: boolean;
