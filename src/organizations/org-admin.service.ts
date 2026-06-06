@@ -73,6 +73,20 @@ export interface OrgSettingsDto {
   defaultIsPublic: boolean;
   defaultAllowedRoles: string[];
   defaultIngestionMethod: 'auto' | 'vlm';
+  // Letterhead profile
+  logoFileId: string | null;
+  nameAmharic: string | null;
+  nameEnglish: string | null;
+  profileAddress: string | null;
+  profilePhone: string | null;
+  profileFax: string | null;
+  profilePoBox: string | null;
+  profileEmail: string | null;
+  profileWebsite: string | null;
+  profileSwiftCode: string | null;
+  profileExtraFields: { label: string; value: string }[] | null;
+  profileBrandColor: string | null;
+  headerLayout: string;
 }
 
 export interface UpdateOrgSettingsDto {
@@ -80,6 +94,20 @@ export interface UpdateOrgSettingsDto {
   defaultIsPublic?: boolean;
   defaultAllowedRoles?: string[];
   defaultIngestionMethod?: 'auto' | 'vlm';
+  // Letterhead profile
+  logoFileId?: string | null;
+  nameAmharic?: string | null;
+  nameEnglish?: string | null;
+  profileAddress?: string | null;
+  profilePhone?: string | null;
+  profileFax?: string | null;
+  profilePoBox?: string | null;
+  profileEmail?: string | null;
+  profileWebsite?: string | null;
+  profileSwiftCode?: string | null;
+  profileExtraFields?: { label: string; value: string }[] | null;
+  profileBrandColor?: string | null;
+  headerLayout?: 'logo-center-contacts-sides' | 'logo-left-contacts-right' | 'logo-left-only';
 }
 
 export interface OrgUsageDto {
@@ -309,6 +337,19 @@ export class OrgAdminService {
       defaultIsPublic: org.defaultIsPublic,
       defaultAllowedRoles: org.defaultAllowedRoles ?? [],
       defaultIngestionMethod: org.defaultIngestionMethod,
+      logoFileId: org.logoFileId,
+      nameAmharic: org.nameAmharic,
+      nameEnglish: org.nameEnglish,
+      profileAddress: org.profileAddress,
+      profilePhone: org.profilePhone,
+      profileFax: org.profileFax,
+      profilePoBox: org.profilePoBox,
+      profileEmail: org.profileEmail,
+      profileWebsite: org.profileWebsite,
+      profileSwiftCode: org.profileSwiftCode,
+      profileExtraFields: org.profileExtraFields,
+      profileBrandColor: org.profileBrandColor,
+      headerLayout: org.headerLayout,
     };
   }
 
@@ -319,16 +360,25 @@ export class OrgAdminService {
     if (patch.defaultIsPublic !== undefined) org.defaultIsPublic = patch.defaultIsPublic;
     if (patch.defaultAllowedRoles !== undefined) org.defaultAllowedRoles = patch.defaultAllowedRoles;
     if (patch.defaultIngestionMethod !== undefined) org.defaultIngestionMethod = patch.defaultIngestionMethod;
+    // Profile fields
+    if (patch.logoFileId !== undefined) org.logoFileId = patch.logoFileId;
+    if (patch.nameAmharic !== undefined) org.nameAmharic = patch.nameAmharic;
+    if (patch.nameEnglish !== undefined) org.nameEnglish = patch.nameEnglish;
+    if (patch.profileAddress !== undefined) org.profileAddress = patch.profileAddress;
+    if (patch.profilePhone !== undefined) org.profilePhone = patch.profilePhone;
+    if (patch.profileFax !== undefined) org.profileFax = patch.profileFax;
+    if (patch.profilePoBox !== undefined) org.profilePoBox = patch.profilePoBox;
+    if (patch.profileEmail !== undefined) org.profileEmail = patch.profileEmail;
+    if (patch.profileWebsite !== undefined) org.profileWebsite = patch.profileWebsite;
+    if (patch.profileSwiftCode !== undefined) org.profileSwiftCode = patch.profileSwiftCode;
+    if (patch.profileExtraFields !== undefined) org.profileExtraFields = patch.profileExtraFields;
+    if (patch.profileBrandColor !== undefined) org.profileBrandColor = patch.profileBrandColor;
+    if (patch.headerLayout !== undefined) org.headerLayout = patch.headerLayout;
 
     const saved = await this.orgRepo.save(org);
     this.logger.log(`Updated settings for org ${orgId}`);
 
-    return {
-      name: saved.name,
-      defaultIsPublic: saved.defaultIsPublic,
-      defaultAllowedRoles: saved.defaultAllowedRoles ?? [],
-      defaultIngestionMethod: saved.defaultIngestionMethod,
-    };
+    return this.getSettings(orgId);
   }
 
   // ─── Clerk helper ──────────────────────────────────────────────────────

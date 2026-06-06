@@ -55,6 +55,47 @@ export class OrganizationEntity {
   @Column({ type: 'varchar', length: 10, default: 'auto' })
   defaultIngestionMethod: 'auto' | 'vlm';
 
+  // ─── Organization letterhead profile ──────────────────────────────────
+
+  @Column({ type: 'varchar', nullable: true })
+  logoFileId: string | null;
+
+  @Column({ type: 'varchar', length: 255, nullable: true })
+  nameAmharic: string | null;
+
+  @Column({ type: 'varchar', length: 255, nullable: true })
+  nameEnglish: string | null;
+
+  @Column({ type: 'text', nullable: true })
+  profileAddress: string | null;
+
+  @Column({ type: 'varchar', nullable: true })
+  profilePhone: string | null;
+
+  @Column({ type: 'varchar', nullable: true })
+  profileFax: string | null;
+
+  @Column({ type: 'varchar', nullable: true })
+  profilePoBox: string | null;
+
+  @Column({ type: 'varchar', nullable: true })
+  profileEmail: string | null;
+
+  @Column({ type: 'varchar', nullable: true })
+  profileWebsite: string | null;
+
+  @Column({ type: 'varchar', nullable: true })
+  profileSwiftCode: string | null;
+
+  @Column({ type: 'json', nullable: true })
+  profileExtraFields: { label: string; value: string }[] | null;
+
+  @Column({ type: 'varchar', length: 10, nullable: true })
+  profileBrandColor: string | null;
+
+  @Column({ type: 'varchar', length: 40, default: 'logo-left-contacts-right' })
+  headerLayout: 'logo-center-contacts-sides' | 'logo-left-contacts-right' | 'logo-left-only';
+
   @CreateDateColumn()
   createdAt: Date;
 

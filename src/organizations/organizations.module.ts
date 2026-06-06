@@ -4,6 +4,7 @@ import { OrganizationEntity } from './entities/organization.entity';
 import { OrgMemberEntity } from './entities/org-member.entity';
 import { DocumentEntity } from '../documents/entities/document.entity';
 import { FileEntity } from '../files/entities/file.entity';
+import { FileModule } from '../files/file.module';
 import { OrgAdminService } from './org-admin.service';
 import { OrgAdminController } from './org-admin.controller';
 
@@ -15,6 +16,7 @@ import { OrgAdminController } from './org-admin.controller';
       DocumentEntity,
       FileEntity,
     ]),
+    FileModule,
   ],
   controllers: [OrgAdminController],
   providers: [OrgAdminService],

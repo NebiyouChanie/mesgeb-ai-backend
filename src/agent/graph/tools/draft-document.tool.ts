@@ -16,6 +16,8 @@ export interface DraftDocumentHandlerResult {
 }
 
 // ─── Block schemas ────────────────────────────────────────────────────────────
+// Flattened (no z.lazy / $ref) because Gemini rejects JSON Schema $ref/$defs.
+// Max one level of nesting: row → column → inner blocks.
 
 const FormattingSchema = z.object({
   bold: z.boolean().optional(),
@@ -27,25 +29,26 @@ const FormattingSchema = z.object({
   color: z.string().optional(),
 }).optional().describe('Visual formatting for this block.');
 
-const BlockSchema: z.ZodType<any> = z.object({
-  type: z.string().describe(
-    'Block type: one of row, orgName, reference, date, recipient, subject, salutation, ' +
-    'paragraph, bulletList, numberedList, closing, signature, cc, horizontalRule, spacer, table.',
-  ),
-  content: z.string().optional().default('').describe(
-    'The text content for this block. Plain text only — NO Markdown syntax ' +
-    '(no #, no **, no *, no ---, no ```). For Amharic text write in Amharic. ' +
-    'Leave empty for row, horizontalRule, and spacer blocks.',
-  ),
+/** Inner block — used inside row columns. No further nesting. */
+const InnerBlockSchema = z.object({
+  type: z.string().describe('Block type: orgName, reference, date, recipient, subject, salutation, paragraph, bulletList, numberedList, closing, signature, cc, horizontalRule, spacer, table.'),
+  content: z.string().optional().default('').describe('Plain text content. NO Markdown (no #, **, *, ---). Leave empty for horizontalRule/spacer.'),
   formatting: FormattingSchema,
-  items: z.array(z.object({ content: z.string() })).optional()
-    .describe('For bulletList/numberedList: the list items.'),
-  rows: z.array(z.array(z.object({ content: z.string() }))).optional()
-    .describe('For table blocks: rows of cells.'),
+  items: z.array(z.object({ content: z.string() })).optional().describe('For bulletList/numberedList: list items.'),
+  rows: z.array(z.array(z.object({ content: z.string() }))).optional().describe('For table blocks: rows of cells.'),
+});
+
+/** Top-level block — can be a simple block or a row with columns of inner blocks. */
+const TopBlockSchema = z.object({
+  type: z.string().describe('Block type: row, orgName, reference, date, recipient, subject, salutation, paragraph, bulletList, numberedList, closing, signature, cc, horizontalRule, spacer, table.'),
+  content: z.string().optional().default('').describe('Plain text content. NO Markdown. Leave empty for row/horizontalRule/spacer.'),
+  formatting: FormattingSchema,
+  items: z.array(z.object({ content: z.string() })).optional().describe('For bulletList/numberedList: list items.'),
+  rows: z.array(z.array(z.object({ content: z.string() }))).optional().describe('For table blocks: rows of cells.'),
   columns: z.array(z.object({
-    widthPercent: z.number(),
-    blocks: z.array(z.lazy(() => BlockSchema)),
-  })).optional().describe('For row blocks: side-by-side columns with nested blocks.'),
+    widthPercent: z.number().describe('Column width as percentage (columns should sum to 100).'),
+    blocks: z.array(InnerBlockSchema).describe('Blocks stacked vertically in this column.'),
+  })).optional().describe('For row blocks only: side-by-side columns with nested blocks.'),
 });
 
 const StyleSchema = z.object({
@@ -63,18 +66,14 @@ const StyleSchema = z.object({
 
 const DraftDocumentSchema = z.object({
   draftId: z.string().optional().describe(
-    'Reuse the existing draftId when refining a previously drafted document. ' +
-    'Omit for a new document.',
+    'Reuse the existing draftId when refining a previously drafted document. Omit for a new document.',
   ),
   documentType: z.string().min(1).describe('Document type: letter, memo, contract, report, proposal, etc.'),
   title: z.string().min(1).describe('Title of the document.'),
-  blocks: z.array(BlockSchema).min(1).describe(
-    'Ordered array of structured blocks that make up the document. Each block has a type ' +
-    '(orgName, recipient, subject, paragraph, bulletList, closing, signature, horizontalRule, row, etc.), ' +
-    'plain text content (NO Markdown), and optional formatting. ' +
-    'For a side-by-side header, use type "row" with columns. ' +
-    'For horizontal dividers, use type "horizontalRule". ' +
-    'For bullet lists, use type "bulletList" with an items array.',
+  blocks: z.array(TopBlockSchema).min(1).describe(
+    'Ordered array of structured blocks. Each has a type, plain text content (NO Markdown), and formatting. ' +
+    'Use type "row" with columns for side-by-side layout. Use "bulletList" with items array for lists. ' +
+    'Use "horizontalRule" for dividers.',
   ),
   style: StyleSchema,
   templateDocId: z.string().optional().describe('docId of the template used, if any.'),

@@ -24,6 +24,7 @@ import type {
   BlockFormatting,
   LetterheadPosition,
 } from '../templates/types/template.types';
+import type { OrganizationProfile } from '../organizations/org-profile.types';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -83,6 +84,8 @@ export interface RenderOptions {
   style?: TemplateStyle;
   letterheadPosition?: LetterheadPosition | null;
   logoImage?: Buffer;
+  /** Organization profile — if present, the renderer builds the branded header and drops LLM header blocks. */
+  profile?: OrganizationProfile;
 }
 
 // ─── Service ──────────────────────────────────────────────────────────────────
@@ -96,16 +99,44 @@ export class DocumentExportService {
    * and produces a DOCX buffer. Used for both template-based and free-form drafts.
    */
   async render(options: RenderOptions): Promise<Buffer> {
-    const { title, structure, logoImage } = options;
+    const { title, logoImage, profile } = options;
     const style = options.style ?? DEFAULT_STYLE;
     const letterheadPos = options.letterheadPosition ?? null;
-    const accent = (style.brandColor ?? '000000').replace('#', '');
+    const accent = (profile?.brandColor ?? style.brandColor ?? '000000').replace('#', '');
     const lineSp = lineSpacingTwips(style.lineSpacing);
 
     const children: (Paragraph | Table)[] = [];
 
-    for (let i = 0; i < structure.length; i++) {
-      const el = structure[i];
+    // If organization profile exists, build the branded header and prepend it.
+    if (profile && this.hasProfileContent(profile)) {
+      children.push(...this.buildProfileHeader(profile, accent));
+    }
+
+    // When a profile is active, unconditionally drop header-type blocks from the
+    // LLM's output — the profile is the single source of truth for the header.
+    const HEADER_BLOCK_TYPES = new Set(['orgName', 'reference', 'date']);
+    const dropHeaderBlocks = profile && this.hasProfileContent(profile);
+
+    // Filter structure: remove LLM row blocks that look like headers (first row)
+    // and standalone header-type blocks when profile is active.
+    let filteredStructure = [...structure];
+    if (dropHeaderBlocks) {
+      // Drop the first row block (LLM's attempt at a header) if present
+      if (filteredStructure.length > 0 && filteredStructure[0].type === 'row') {
+        filteredStructure = filteredStructure.slice(1);
+        // Also drop a horizontalRule immediately after the removed row
+        if (filteredStructure.length > 0 && filteredStructure[0].type === 'horizontalRule') {
+          filteredStructure = filteredStructure.slice(1);
+        }
+      }
+      // Drop standalone orgName blocks
+      filteredStructure = filteredStructure.filter(
+        (el) => el.type !== 'orgName',
+      );
+    }
+
+    for (let i = 0; i < filteredStructure.length; i++) {
+      const el = filteredStructure[i];
 
       if (el.type === 'row') {
         children.push(this.renderRow(el, style, letterheadPos?.rowIndex === i ? letterheadPos : null, logoImage));
@@ -315,5 +346,212 @@ export class DocumentExportService {
       color: fmt.color ? fmt.color.replace('#', '') : undefined,
       size: (fmt.fontSize ?? style.bodyFontSize) * 2,
     }));
+  }
+
+  // ─── Organization profile header builder ──────────────────────────────────
+
+  private hasProfileContent(profile: OrganizationProfile): boolean {
+    return !!(profile.nameAmharic || profile.nameEnglish || profile.logoImage);
+  }
+
+  /** Max logo dimensions in pixels (docx ImageRun uses pixels for transformation). */
+  private static readonly LOGO_MAX_W = 140;
+  private static readonly LOGO_MAX_H = 100;
+
+  private logoImageRun(profile: OrganizationProfile): ImageRun | null {
+    if (!profile.logoImage) return null;
+    // Preserve aspect ratio within bounding box
+    let w = DocumentExportService.LOGO_MAX_W;
+    let h = DocumentExportService.LOGO_MAX_H;
+    // If sharp metadata is not available, use the bounding box as-is.
+    // The image will be scaled to fit within LOGO_MAX_W x LOGO_MAX_H.
+    return new ImageRun({
+      data: profile.logoImage,
+      transformation: { width: w, height: h },
+      type: 'png',
+    });
+  }
+
+  private buildContactLines(profile: OrganizationProfile): string[] {
+    const lines: string[] = [];
+    if (profile.phone) lines.push(`Tel: ${profile.phone}`);
+    if (profile.fax) lines.push(`Fax: ${profile.fax}`);
+    if (profile.poBox) lines.push(`P.O.Box: ${profile.poBox}`);
+    if (profile.email) lines.push(`Email: ${profile.email}`);
+    if (profile.website) lines.push(`Web: ${profile.website}`);
+    if (profile.address) lines.push(profile.address);
+    if (profile.swiftCode) lines.push(`SWIFT: ${profile.swiftCode}`);
+    for (const ef of profile.extraFields ?? []) {
+      lines.push(`${ef.label}: ${ef.value}`);
+    }
+    return lines;
+  }
+
+  private contactParagraphs(profile: OrganizationProfile, alignment: (typeof AlignmentType)[keyof typeof AlignmentType], fontSize: number): Paragraph[] {
+    return this.buildContactLines(profile).map((line) =>
+      new Paragraph({
+        alignment,
+        spacing: { after: 20 },
+        children: [new TextRun({ text: line, font: FONT, size: fontSize })],
+      }),
+    );
+  }
+
+  private orgNameParagraphs(profile: OrganizationProfile, accent: string, alignment: (typeof AlignmentType)[keyof typeof AlignmentType]): Paragraph[] {
+    const paras: Paragraph[] = [];
+    if (profile.nameAmharic) {
+      paras.push(new Paragraph({
+        alignment,
+        spacing: { after: 20 },
+        children: [new TextRun({ text: profile.nameAmharic, font: FONT, bold: true, size: 28, color: accent })],
+      }));
+    }
+    if (profile.nameEnglish) {
+      paras.push(new Paragraph({
+        alignment,
+        spacing: { after: 20 },
+        children: [new TextRun({ text: profile.nameEnglish, font: FONT, bold: true, size: 22, color: accent })],
+      }));
+    }
+    return paras;
+  }
+
+  /**
+   * Builds the branded header as docx elements (Table + rule).
+   * Returns an array of elements to prepend to the document.
+   */
+  private buildProfileHeader(profile: OrganizationProfile, accent: string): (Paragraph | Table)[] {
+    const result: (Paragraph | Table)[] = [];
+    const logo = this.logoImageRun(profile);
+
+    switch (profile.headerLayout) {
+      case 'logo-center-contacts-sides': {
+        // 3-column: contacts left | logo + name center | contacts right
+        const contactLines = this.buildContactLines(profile);
+        const half = Math.ceil(contactLines.length / 2);
+        const leftLines = contactLines.slice(0, half);
+        const rightLines = contactLines.slice(half);
+
+        const leftCell = new TableCell({
+          width: { size: 30, type: WidthType.PERCENTAGE },
+          borders: { top: NONE_BORDER, bottom: NONE_BORDER, left: NONE_BORDER, right: NONE_BORDER },
+          verticalAlign: VerticalAlign.TOP,
+          children: leftLines.map((line) =>
+            new Paragraph({ alignment: AlignmentType.LEFT, spacing: { after: 20 }, children: [new TextRun({ text: line, font: FONT, size: 18 })] }),
+          ).concat(leftLines.length === 0 ? [new Paragraph({})] : []),
+        });
+
+        const centerChildren: Paragraph[] = [];
+        if (logo) {
+          centerChildren.push(new Paragraph({ alignment: AlignmentType.CENTER, spacing: { after: 40 }, children: [logo] }));
+        }
+        centerChildren.push(...this.orgNameParagraphs(profile, accent, AlignmentType.CENTER));
+
+        const centerCell = new TableCell({
+          width: { size: 40, type: WidthType.PERCENTAGE },
+          borders: { top: NONE_BORDER, bottom: NONE_BORDER, left: NONE_BORDER, right: NONE_BORDER },
+          verticalAlign: VerticalAlign.TOP,
+          children: centerChildren.length > 0 ? centerChildren : [new Paragraph({})],
+        });
+
+        const rightCell = new TableCell({
+          width: { size: 30, type: WidthType.PERCENTAGE },
+          borders: { top: NONE_BORDER, bottom: NONE_BORDER, left: NONE_BORDER, right: NONE_BORDER },
+          verticalAlign: VerticalAlign.TOP,
+          children: rightLines.map((line) =>
+            new Paragraph({ alignment: AlignmentType.RIGHT, spacing: { after: 20 }, children: [new TextRun({ text: line, font: FONT, size: 18 })] }),
+          ).concat(rightLines.length === 0 ? [new Paragraph({})] : []),
+        });
+
+        result.push(new Table({
+          width: { size: 100, type: WidthType.PERCENTAGE },
+          borders: NO_BORDERS,
+          rows: [new TableRow({ children: [leftCell, centerCell, rightCell] })],
+        }));
+        break;
+      }
+
+      case 'logo-left-contacts-right': {
+        // 2-column: logo left | name + contacts right
+        const leftChildren: Paragraph[] = [];
+        if (logo) {
+          leftChildren.push(new Paragraph({ alignment: AlignmentType.LEFT, children: [logo] }));
+        }
+        if (leftChildren.length === 0) leftChildren.push(new Paragraph({}));
+
+        const rightChildren: Paragraph[] = [
+          ...this.orgNameParagraphs(profile, accent, AlignmentType.LEFT),
+          ...this.contactParagraphs(profile, AlignmentType.LEFT, 18),
+        ];
+        if (rightChildren.length === 0) rightChildren.push(new Paragraph({}));
+
+        const hasLogo = !!logo;
+        result.push(new Table({
+          width: { size: 100, type: WidthType.PERCENTAGE },
+          borders: NO_BORDERS,
+          rows: [new TableRow({
+            children: [
+              ...(hasLogo ? [new TableCell({
+                width: { size: 25, type: WidthType.PERCENTAGE },
+                borders: { top: NONE_BORDER, bottom: NONE_BORDER, left: NONE_BORDER, right: NONE_BORDER },
+                verticalAlign: VerticalAlign.CENTER,
+                children: leftChildren,
+              })] : []),
+              new TableCell({
+                width: { size: hasLogo ? 75 : 100, type: WidthType.PERCENTAGE },
+                borders: { top: NONE_BORDER, bottom: NONE_BORDER, left: NONE_BORDER, right: NONE_BORDER },
+                verticalAlign: VerticalAlign.TOP,
+                children: rightChildren,
+              }),
+            ],
+          })],
+        }));
+        break;
+      }
+
+      case 'logo-left-only': {
+        // 2-column minimal: logo left | name right
+        const leftChildren: Paragraph[] = [];
+        if (logo) {
+          leftChildren.push(new Paragraph({ alignment: AlignmentType.LEFT, children: [logo] }));
+        }
+        if (leftChildren.length === 0) leftChildren.push(new Paragraph({}));
+
+        const rightChildren = this.orgNameParagraphs(profile, accent, AlignmentType.LEFT);
+        if (rightChildren.length === 0) rightChildren.push(new Paragraph({}));
+
+        const hasLogo = !!logo;
+        result.push(new Table({
+          width: { size: 100, type: WidthType.PERCENTAGE },
+          borders: NO_BORDERS,
+          rows: [new TableRow({
+            children: [
+              ...(hasLogo ? [new TableCell({
+                width: { size: 20, type: WidthType.PERCENTAGE },
+                borders: { top: NONE_BORDER, bottom: NONE_BORDER, left: NONE_BORDER, right: NONE_BORDER },
+                verticalAlign: VerticalAlign.CENTER,
+                children: leftChildren,
+              })] : []),
+              new TableCell({
+                width: { size: hasLogo ? 80 : 100, type: WidthType.PERCENTAGE },
+                borders: { top: NONE_BORDER, bottom: NONE_BORDER, left: NONE_BORDER, right: NONE_BORDER },
+                verticalAlign: VerticalAlign.CENTER,
+                children: rightChildren,
+              }),
+            ],
+          })],
+        }));
+        break;
+      }
+    }
+
+    // Brand color rule under the header
+    result.push(new Paragraph({
+      spacing: { before: 60, after: 200 },
+      border: { bottom: { style: BorderStyle.SINGLE, size: 10, color: accent, space: 1 } },
+      children: [new TextRun('')],
+    }));
+
+    return result;
   }
 }

@@ -21,7 +21,10 @@ import { ExportDocumentDto } from './dto/export-document.dto';
 import { ChatRatingService } from '../chat/chat-rating.service';
 import { ChatHistoryService } from '../chat/chat-history.service';
 import { TemplatesService } from '../templates/templates.service';
+import { OrgAdminService } from '../organizations/org-admin.service';
+import { FileService } from '../files/file.service';
 import { RateMessageDto } from '../chat/dto/rate-message.dto';
+import type { OrganizationProfile } from '../organizations/org-profile.types';
 import { GetAuth } from '../auth/get-auth.decorator';
 import type { AuthInfo } from '../auth/auth.types';
 import { RequirePermission } from '../auth/require-permission.decorator';
@@ -39,6 +42,8 @@ export class AgentController {
     private readonly documentExportService: DocumentExportService,
     private readonly chatHistoryService: ChatHistoryService,
     private readonly templatesService: TemplatesService,
+    private readonly orgAdminService: OrgAdminService,
+    private readonly fileService: FileService,
   ) {}
 
   // Step 1: Start the chat — saves the message, begins generation in background
@@ -123,11 +128,45 @@ export class AgentController {
       }
     }
 
+    // Load organization profile for branded header (if configured)
+    let profile: OrganizationProfile | undefined;
+    if (auth.orgId) {
+      try {
+        const settings = await this.orgAdminService.getSettings(auth.orgId);
+        if (settings.nameAmharic || settings.nameEnglish || settings.logoFileId) {
+          let logoImage: Buffer | undefined;
+          if (settings.logoFileId) {
+            try {
+              const logoPath = this.fileService.getStoragePath(settings.logoFileId);
+              const fs = await import('fs');
+              logoImage = fs.readFileSync(logoPath);
+            } catch { /* logo file missing — skip */ }
+          }
+          profile = {
+            logoImage,
+            nameAmharic: settings.nameAmharic ?? undefined,
+            nameEnglish: settings.nameEnglish ?? undefined,
+            address: settings.profileAddress ?? undefined,
+            phone: settings.profilePhone ?? undefined,
+            fax: settings.profileFax ?? undefined,
+            poBox: settings.profilePoBox ?? undefined,
+            email: settings.profileEmail ?? undefined,
+            website: settings.profileWebsite ?? undefined,
+            swiftCode: settings.profileSwiftCode ?? undefined,
+            extraFields: settings.profileExtraFields ?? undefined,
+            brandColor: settings.profileBrandColor ?? undefined,
+            headerLayout: settings.headerLayout as OrganizationProfile['headerLayout'],
+          };
+        }
+      } catch { /* no org settings — proceed without profile */ }
+    }
+
     const buffer = await this.documentExportService.render({
       title: body.title,
       structure: blocks,
       style,
       letterheadPosition,
+      profile,
     });
 
     // Clear the draft from the session after successful export
