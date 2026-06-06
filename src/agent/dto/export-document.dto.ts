@@ -1,36 +1,16 @@
-import { IsString, IsNotEmpty, IsOptional, IsIn, IsUUID } from 'class-validator';
-
-class ExportMetadataDto {
-  @IsOptional()
-  @IsIn(['am', 'en', 'am+en'])
-  language?: 'am' | 'en' | 'am+en';
-
-  @IsOptional()
-  @IsString()
-  date?: string;
-
-  @IsOptional()
-  @IsString()
-  recipientName?: string;
-
-  @IsOptional()
-  @IsString()
-  senderName?: string;
-}
+import { IsString, IsNotEmpty, IsOptional, IsUUID } from 'class-validator';
 
 export class ExportDocumentDto {
   @IsString()
   @IsNotEmpty()
   title: string;
 
+  /** JSON-serialized array of structured IR blocks. */
   @IsString()
   @IsNotEmpty()
   content: string;
 
-  @IsOptional()
-  metadata?: ExportMetadataDto;
-
-  /** If provided, uses template-based generation instead of Markdown. */
+  /** If provided, uses the template's style for rendering. */
   @IsOptional()
   @IsUUID()
   templateId?: string;

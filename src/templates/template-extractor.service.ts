@@ -45,10 +45,15 @@ Your goal is to capture the STRUCTURE and FORMATTING needed to recreate this doc
 
 6. For Amharic text, transcribe the Fidel characters exactly as they appear.
 
-7. If a LOGO, EMBLEM, or OFFICIAL SEAL appears, do NOT try to describe it as text.
-   Instead emit a block with type "orgName" (or the appropriate type) and note in the
-   content field "[LETTERHEAD_IMAGE]" for that region. Also report the letterhead position
-   in the letterheadPosition field.
+7. CRITICAL — Visual elements (logos, emblems, seals, stamps, signatures):
+   - NEVER emit bracket strings like [LOGO:], [STAMP:], [SIGNATURE:], [SEAL:], or any [BRACKET] notation.
+   - Logos, emblems, coats of arms: emit a block with type "spacer" and content "" (empty string).
+     These are optional image placeholders — an image may be provided at generation time.
+     Report the position in the top-level "letterheadPosition" field.
+   - Signatures: emit a block with type "signature" and content set to the signer's name/title
+     if readable, or "" if not. Never describe the visual appearance of a signature.
+   - Stamps/seals: emit a block with type "spacer" and content "". These are physical artifacts
+     that cannot be reproduced digitally — skip them silently.
 
 8. For bullet/numbered lists, put items in the "items" array, not in "content".
 
@@ -91,21 +96,25 @@ Return ONLY valid JSON (no markdown fences, no commentary) matching this structu
         {
           "widthPercent": 60,
           "blocks": [
-            { "type": "orgName", "content": "...", "formatting": { ... } }
+            { "type": "spacer", "content": "", "formatting": {} },
+            { "type": "orgName", "content": "Organization Name", "formatting": { "bold": true, "fontSize": 16 } }
           ]
         },
         {
           "widthPercent": 40,
           "blocks": [
-            { "type": "reference", "content": "...", "formatting": { ... } },
-            { "type": "date", "content": "...", "formatting": { ... } }
+            { "type": "reference", "content": "Ref: 001/2016", "formatting": {} },
+            { "type": "date", "content": "January 1, 2024", "formatting": {} }
           ]
         }
       ]
     },
     { "type": "horizontalRule", "content": "", "formatting": { "color": "1B2A4A" } },
-    { "type": "recipient", "content": "...", "formatting": { ... } },
-    ...
+    { "type": "recipient", "content": "To: ...", "formatting": {} },
+    { "type": "subject", "content": "Re: ...", "formatting": { "bold": true, "underline": true } },
+    { "type": "paragraph", "content": "Body text...", "formatting": { "alignment": "justified" } },
+    { "type": "closing", "content": "Respectfully,", "formatting": {} },
+    { "type": "signature", "content": "Name and Title", "formatting": { "alignment": "center" } }
   ]
 }`;
 
@@ -141,9 +150,17 @@ export class TemplateExtractorService {
     ]);
 
     const raw = response.content.toString();
-    this.logger.debug(`Template extraction VLM response length: ${raw.length}`);
+    console.log('═══ TEMPLATE EXTRACTOR: RAW VLM RESPONSE ═══');
+    console.log(raw);
+    console.log('═══ END RAW VLM RESPONSE ═══');
 
-    return this.parseResponse(raw);
+    const template = this.parseResponse(raw);
+
+    console.log('═══ TEMPLATE EXTRACTOR: PARSED TEMPLATE ═══');
+    console.log(JSON.stringify(template, null, 2));
+    console.log('═══ END PARSED TEMPLATE ═══');
+
+    return template;
   }
 
   // ─── Private helpers ────────────────────────────────────────────────────────
@@ -283,7 +300,7 @@ export class TemplateExtractorService {
 
     const block: TemplateBlock = {
       type,
-      content: typeof el.content === 'string' ? el.content : '',
+      content: this.stripBracketNotation(typeof el.content === 'string' ? el.content : ''),
       isVariable: false,  // set by the variable detector in pass 2
       formatting,
     };
@@ -323,5 +340,22 @@ export class TemplateExtractorService {
     if (typeof obj.fontSize === 'number') result.fontSize = obj.fontSize;
     if (typeof obj.color === 'string') result.color = obj.color;
     return result;
+  }
+
+  /**
+   * Strip bracket notation that the VLM may emit despite prompt instructions.
+   * [LOGO: ...], [STAMP: ...], [SIGNATURE: ...], [SEAL: ...], [LETTERHEAD_IMAGE], etc.
+   * These are visual artifacts — never text content.
+   */
+  private stripBracketNotation(text: string): string {
+    return text
+      .replace(/\[LOGO[:\s][^\]]*\]/gi, '')
+      .replace(/\[STAMP[:\s][^\]]*\]/gi, '')
+      .replace(/\[SIGNATURE[:\s][^\]]*\]/gi, '')
+      .replace(/\[SEAL[:\s][^\]]*\]/gi, '')
+      .replace(/\[LETTERHEAD_IMAGE\]/gi, '')
+      .replace(/\[HAND_WRITTEN[:\s][^\]]*\]/gi, '')
+      .replace(/\[UNCLEAR\]/gi, '')
+      .trim();
   }
 }

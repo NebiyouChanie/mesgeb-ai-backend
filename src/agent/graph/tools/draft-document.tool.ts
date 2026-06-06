@@ -15,42 +15,69 @@ export interface DraftDocumentHandlerResult {
   draft: DocumentDraft;
 }
 
-// ─── Tool input schema ────────────────────────────────────────────────────────
+// ─── Block schemas ────────────────────────────────────────────────────────────
+
+const FormattingSchema = z.object({
+  bold: z.boolean().optional(),
+  underline: z.boolean().optional(),
+  italic: z.boolean().optional(),
+  alignment: z.enum(['left', 'center', 'right', 'justified']).optional(),
+  indentMm: z.number().optional(),
+  fontSize: z.number().optional(),
+  color: z.string().optional(),
+}).optional().describe('Visual formatting for this block.');
+
+const BlockSchema: z.ZodType<any> = z.object({
+  type: z.string().describe(
+    'Block type: one of row, orgName, reference, date, recipient, subject, salutation, ' +
+    'paragraph, bulletList, numberedList, closing, signature, cc, horizontalRule, spacer, table.',
+  ),
+  content: z.string().optional().default('').describe(
+    'The text content for this block. Plain text only — NO Markdown syntax ' +
+    '(no #, no **, no *, no ---, no ```). For Amharic text write in Amharic. ' +
+    'Leave empty for row, horizontalRule, and spacer blocks.',
+  ),
+  formatting: FormattingSchema,
+  items: z.array(z.object({ content: z.string() })).optional()
+    .describe('For bulletList/numberedList: the list items.'),
+  rows: z.array(z.array(z.object({ content: z.string() }))).optional()
+    .describe('For table blocks: rows of cells.'),
+  columns: z.array(z.object({
+    widthPercent: z.number(),
+    blocks: z.array(z.lazy(() => BlockSchema)),
+  })).optional().describe('For row blocks: side-by-side columns with nested blocks.'),
+});
+
+const StyleSchema = z.object({
+  brandColor: z.string().optional().describe('Accent color as hex (e.g. "1B2A4A"), omit for black.'),
+  bodyFontSize: z.number().optional().default(12),
+  lineSpacing: z.enum(['single', '1.5', 'double']).optional().default('1.5'),
+  margins: z.object({
+    top: z.number().default(25),
+    right: z.number().default(25),
+    bottom: z.number().default(25),
+    left: z.number().default(25),
+  }).optional(),
+  bodyAlignment: z.enum(['left', 'justified']).optional().default('left'),
+}).optional().describe('Document-level style. Omit to use the default house style.');
 
 const DraftDocumentSchema = z.object({
-  draftId: z
-    .string()
-    .optional()
-    .describe(
-      'Reuse the existing draftId when refining a previously drafted document. ' +
-        'Omit when creating a brand-new document — a fresh ID will be assigned.',
-    ),
-  documentType: z
-    .string()
-    .min(1)
-    .describe('Type of document: letter, contract, memo, report, proposal, policy, cv, template, etc.'),
+  draftId: z.string().optional().describe(
+    'Reuse the existing draftId when refining a previously drafted document. ' +
+    'Omit for a new document.',
+  ),
+  documentType: z.string().min(1).describe('Document type: letter, memo, contract, report, proposal, etc.'),
   title: z.string().min(1).describe('Title of the document.'),
-  content: z
-    .string()
-    .min(1)
-    .describe(
-      'Full document content in Markdown format. Use proper heading hierarchy, paragraphs, and lists. ' +
-        'For Amharic documents, write the content in Amharic. ' +
-        'On refinement, provide the COMPLETE updated content — not a diff.',
-    ),
-  templateDocId: z
-    .string()
-    .optional()
-    .describe('docId of the template document used as reference, if any.'),
-  metadata: z
-    .object({
-      language: z.enum(['am', 'en', 'am+en']).optional().describe('Document language.'),
-      date: z.string().optional().describe('Date to display on the document (e.g. "2024-03-15").'),
-      recipientName: z.string().optional().describe('Name of the recipient, if applicable.'),
-      senderName: z.string().optional().describe('Name of the sender/author, if applicable.'),
-    })
-    .optional()
-    .describe('Document metadata for formatting.'),
+  blocks: z.array(BlockSchema).min(1).describe(
+    'Ordered array of structured blocks that make up the document. Each block has a type ' +
+    '(orgName, recipient, subject, paragraph, bulletList, closing, signature, horizontalRule, row, etc.), ' +
+    'plain text content (NO Markdown), and optional formatting. ' +
+    'For a side-by-side header, use type "row" with columns. ' +
+    'For horizontal dividers, use type "horizontalRule". ' +
+    'For bullet lists, use type "bulletList" with an items array.',
+  ),
+  style: StyleSchema,
+  templateDocId: z.string().optional().describe('docId of the template used, if any.'),
 });
 
 export type DraftDocumentInput = z.infer<typeof DraftDocumentSchema>;
@@ -70,9 +97,11 @@ export class DraftDocumentTool {
     {
       name: 'draft_document',
       description:
-        'Generate or refine a document draft for the user. The draft is rendered in a preview ' +
-        'panel for the user to review. On refinement, reuse the same draftId and provide the ' +
-        'complete updated content. The user can then request further changes or export the document.',
+        'Generate or refine a structured document draft. The draft is rendered in a preview panel. ' +
+        'You MUST provide structured blocks (NOT Markdown). Each block has a type (orgName, recipient, ' +
+        'subject, paragraph, bulletList, closing, signature, horizontalRule, row, etc.) and plain text ' +
+        'content. Use type "row" with columns for side-by-side layout (e.g. letterhead). ' +
+        'NEVER use Markdown syntax (#, **, *, ---, ```) in any block content.',
       schema: DraftDocumentSchema,
     },
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -86,23 +115,22 @@ export class DraftDocumentTool {
     const configurable = config?.configurable as AgentConfigurable | undefined;
     const existingDraft = configurable?.currentDraft;
 
-    // Determine if this is a refinement or a new draft
     const isRefinement = !!(input.draftId && existingDraft?.draftId === input.draftId);
     const draftId = input.draftId ?? existingDraft?.draftId ?? randomUUID();
     const version = isRefinement ? (existingDraft?.version ?? 0) + 1 : 1;
 
     this.logger.debug(
       `draft_document: "${input.title}" type=${input.documentType} ` +
-        `draftId=${draftId} version=${version} refinement=${isRefinement}`,
+      `blocks=${input.blocks.length} draftId=${draftId} v=${version}`,
     );
 
     const draft: DocumentDraft = {
       draftId,
       documentType: input.documentType,
       title: input.title,
-      content: input.content,
+      blocks: input.blocks,
+      style: input.style,
       templateDocId: input.templateDocId,
-      metadata: input.metadata,
       version,
       status: 'draft',
     };
@@ -111,10 +139,9 @@ export class DraftDocumentTool {
       toolMessage: new ToolMessage({
         tool_call_id: toolCallId,
         content:
-          `Document draft v${version} has been generated and is displayed to the user in the preview panel. ` +
-          `Title: "${input.title}". Type: ${input.documentType}. ` +
-          `The user can now review it and request changes, or export it as a DOCX file. ` +
-          `Do not reproduce the full document content in your answer — it is already visible in the panel.`,
+          `Document draft v${version} rendered in the preview panel. ` +
+          `Title: "${input.title}", ${input.blocks.length} blocks. ` +
+          `Do not reproduce the content in your answer — it is already visible.`,
       }),
       sources: [],
       draft,

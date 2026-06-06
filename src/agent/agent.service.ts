@@ -310,10 +310,10 @@ export class AgentService implements OnApplicationShutdown {
   ): { answer: string; citedSources: AnswerSource[]; unverified: boolean } {
     const citedChunkIds = finalState.citedChunkIds ?? [];
 
-    this.logger.log(
+    this.logger.debug(
       `[SOURCE_TRACE] ── buildResponse ────────────────────────────────────────`,
     );
-    this.logger.log(
+    this.logger.debug(
       `[SOURCE_TRACE] citedChunkIds from state: ${citedChunkIds.length} id(s) | registry size: ${registry.order.length} | retrievedThisTurn: ${retrievedThisTurn.length}`,
     );
     citedChunkIds.forEach((id, i) => {
@@ -323,7 +323,7 @@ export class AgentService implements OnApplicationShutdown {
           `[SOURCE_TRACE]   cited[${i}] chunkId=${id} → file="${s.filename}" page=${s.pageNumber} docId=${s.documentId}`,
         );
       } else {
-        this.logger.log(`[SOURCE_TRACE]   cited[${i}] chunkId=${id} → NOT FOUND in registry`);
+        this.logger.debug(`[SOURCE_TRACE]   cited[${i}] chunkId=${id} → NOT FOUND in registry`);
       }
     });
 
@@ -351,7 +351,7 @@ export class AgentService implements OnApplicationShutdown {
       );
     }
 
-    this.logger.log(
+    this.logger.debug(
       `[SOURCE_TRACE] → citedSources sent to client: ${citedSources.length} source(s) unverified=${unverified}`,
     );
     citedSources.forEach((s, i) => {
@@ -359,7 +359,7 @@ export class AgentService implements OnApplicationShutdown {
         `[SOURCE_TRACE]   finalSource[${i}] chunkId=${s.chunkId} file="${s.filename}" page=${s.pageNumber} docId=${s.documentId} excerpt="${s.excerpt.slice(0, 60).replace(/\n/g, ' ')}..."`,
       );
     });
-    this.logger.log(`[SOURCE_TRACE] ── buildResponse END ──────────────────────────────────`);
+    this.logger.debug(`[SOURCE_TRACE] ── buildResponse END ──────────────────────────────────`);
 
     return { answer, citedSources, unverified };
   }

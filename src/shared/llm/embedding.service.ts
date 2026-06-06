@@ -86,7 +86,7 @@ export class EmbeddingService {
     const modelId = this.config.embeddingModel;
     const embeddings = this.getDefaultEmbeddings();
 
-    this.logger.log(
+    this.logger.debug(
       `[SOURCE_TRACE] embedText: model=${modelId} inputLen=${text.length} input="${text.slice(0, 80)}"`,
     );
 
@@ -94,19 +94,19 @@ export class EmbeddingService {
     try {
       vectors = await embeddings.embedDocuments([text]);
     } catch (err) {
-      this.logger.error(
+      this.logger.debug(
         `[SOURCE_TRACE] embedText: API call threw — model=${modelId} error=${(err as Error).message}`,
         (err as Error).stack,
       );
       throw err;
     }
 
-    this.logger.log(
+    this.logger.debug(
       `[SOURCE_TRACE] embedText: API returned ${vectors.length} vector(s), first vector length=${vectors[0]?.length ?? 'undefined'}`,
     );
 
     if (!vectors[0]?.length) {
-      this.logger.error(
+      this.logger.debug(
         `[SOURCE_TRACE] embedText: empty vector — model=${modelId} vectors=${JSON.stringify(vectors).slice(0, 200)}`,
       );
       throw new Error(

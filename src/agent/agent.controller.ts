@@ -98,29 +98,37 @@ export class AgentController {
   ): Promise<void> {
     await this.chatHistoryService.assertSessionOwned(sessionId, auth.userId, auth.orgId);
 
-    let buffer: Buffer;
+    // Parse the blocks from the request body — the draft_document tool
+    // always produces structured IR blocks, never Markdown.
+    let blocks: import('../templates/types/template.types').StructureElement[];
+    let style: import('../templates/types/template.types').TemplateStyle | undefined;
+    let letterheadPosition: import('../templates/types/template.types').LetterheadPosition | null = null;
+
+    try {
+      const parsed = JSON.parse(body.content);
+      blocks = Array.isArray(parsed) ? parsed : [{ type: 'paragraph', content: body.content, isVariable: false, formatting: {} }];
+    } catch {
+      // Fallback: if content is not JSON, wrap as paragraph blocks
+      blocks = body.content
+        .split('\n\n')
+        .filter((p: string) => p.trim())
+        .map((p: string) => ({ type: 'paragraph' as const, content: p.trim(), isVariable: false, formatting: {} }));
+    }
 
     if (body.templateId) {
-      // Template-based export: load the template, parse the filled content as
-      // structure elements, and generate with full formatting
       const template = await this.templatesService.getTemplate(body.templateId);
-      if (!template) {
-        res.status(404).json({ message: 'Template not found' });
-        return;
+      if (template) {
+        style = template.style;
+        letterheadPosition = template.letterheadPosition;
       }
-      buffer = await this.documentExportService.generateFromTemplate({
-        template,
-        filledBlocks: template.structure, // structure with variables already filled by the LLM
-        title: body.title,
-      });
-    } else {
-      // Markdown-based export (default path)
-      buffer = await this.documentExportService.generateDocx({
-        title: body.title,
-        content: body.content,
-        metadata: body.metadata,
-      });
     }
+
+    const buffer = await this.documentExportService.render({
+      title: body.title,
+      structure: blocks,
+      style,
+      letterheadPosition,
+    });
 
     // Clear the draft from the session after successful export
     await this.chatHistoryService.updateSessionDraft(sessionId, null);

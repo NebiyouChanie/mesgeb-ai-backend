@@ -117,11 +117,44 @@ export interface DocumentDraft {
   draftId: string;
   documentType: string;
   title: string;
-  content: string;
+  /** Structured IR blocks — same schema as ExtractedTemplate.structure */
+  blocks: DocumentDraftBlock[];
+  /** Style overrides — merged with default house style */
+  style?: DocumentDraftStyle;
   templateDocId?: string;
   metadata?: DocumentDraftMetadata;
   version: number;
   status: 'draft' | 'approved';
+}
+
+/** Inline block type for drafts — mirrors TemplateBlock but without template-specific fields */
+export interface DocumentDraftBlock {
+  type: string;
+  content: string;
+  formatting?: {
+    bold?: boolean;
+    underline?: boolean;
+    italic?: boolean;
+    alignment?: string;
+    indentMm?: number;
+    fontSize?: number;
+    color?: string;
+  };
+  items?: Array<{ content: string }>;
+  rows?: Array<Array<{ content: string }>>;
+  /** For row blocks */
+  columns?: Array<{
+    widthPercent: number;
+    blocks: DocumentDraftBlock[];
+  }>;
+}
+
+export interface DocumentDraftStyle {
+  brandColor?: string;
+  bodyFontSize?: number;
+  lineSpacing?: string;
+  margins?: { top: number; right: number; bottom: number; left: number };
+  bodyAlignment?: string;
 }
 
 /**

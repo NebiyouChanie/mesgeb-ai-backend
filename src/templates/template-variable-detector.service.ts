@@ -73,11 +73,26 @@ export class TemplateVariableDetectorService {
     ]);
 
     const raw = response.content.toString();
+
+    console.log('═══ VARIABLE DETECTOR: RAW LLM RESPONSE ═══');
+    console.log(raw);
+    console.log('═══ END VARIABLE DETECTOR RESPONSE ═══');
+
     const annotations = this.parseAnnotations(raw);
 
     this.logger.log(`Variable detection: ${annotations.length} annotations, ${annotations.filter(a => a.isVariable).length} variables`);
 
-    return this.applyAnnotations(template, annotations);
+    const result = this.applyAnnotations(template, annotations);
+
+    // Fallback: if detection returned zero variables, apply sensible defaults
+    // based on block type — these types are almost always variable.
+    const varCount = this.countVariables(result.structure);
+    if (varCount === 0) {
+      this.logger.warn('Variable detection returned 0 variables — applying type-based defaults');
+      this.applyDefaultVariables(result.structure);
+    }
+
+    return result;
   }
 
   // ─── Private helpers ────────────────────────────────────────────────────────
@@ -188,5 +203,67 @@ export class TemplateVariableDetectorService {
     if (colIdx >= el.columns.length) return null;
     if (blockIdx >= el.columns[colIdx].blocks.length) return null;
     return el.columns[colIdx].blocks[blockIdx];
+  }
+
+  // ─── Fallback variable detection ──────────────────────────────────────────
+
+  /** Block types that are almost always variable in any template. */
+  private static readonly VARIABLE_BY_TYPE: Record<string, { variableName: string; variablePrompt: string }> = {
+    recipient: { variableName: 'recipientName', variablePrompt: 'Full name and title of the recipient' },
+    date: { variableName: 'date', variablePrompt: 'Date for the document' },
+    reference: { variableName: 'referenceNumber', variablePrompt: 'Reference or file number' },
+    subject: { variableName: 'subjectText', variablePrompt: 'Subject line text' },
+  };
+
+  private countVariables(structure: StructureElement[]): number {
+    let count = 0;
+    for (const el of structure) {
+      if (el.type === 'row') {
+        for (const col of el.columns) {
+          count += col.blocks.filter((b) => b.isVariable).length;
+        }
+      } else if (el.isVariable) {
+        count++;
+      }
+    }
+    return count;
+  }
+
+  /**
+   * Applies sensible defaults when the LLM variable detector fails.
+   * Marks blocks as variable based on their type.
+   */
+  private applyDefaultVariables(structure: StructureElement[]): void {
+    for (const el of structure) {
+      if (el.type === 'row') {
+        for (const col of el.columns) {
+          for (const block of col.blocks) {
+            this.maybeMarkVariable(block);
+          }
+        }
+      } else {
+        this.maybeMarkVariable(el as TemplateBlock);
+      }
+    }
+  }
+
+  private maybeMarkVariable(block: TemplateBlock): void {
+    const defaults = TemplateVariableDetectorService.VARIABLE_BY_TYPE[block.type];
+    if (defaults) {
+      block.isVariable = true;
+      block.variableName = defaults.variableName;
+      block.variablePrompt = defaults.variablePrompt;
+    }
+    // Body paragraphs and list items are usually variable too
+    if (block.type === 'paragraph' && block.content.length > 20) {
+      block.isVariable = true;
+      block.variableName = 'bodyContent';
+      block.variablePrompt = 'Body text for this section';
+    }
+    if ((block.type === 'bulletList' || block.type === 'numberedList') && block.items && block.items.length > 0) {
+      block.isVariable = true;
+      block.variableName = 'listItems';
+      block.variablePrompt = 'List items for this section';
+    }
   }
 }

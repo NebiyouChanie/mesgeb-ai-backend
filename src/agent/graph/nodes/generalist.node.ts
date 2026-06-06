@@ -183,14 +183,14 @@ export class GeneralistNode {
     // full draft regardless of history summarization.
     if (configurable?.currentDraft) {
       const d = configurable.currentDraft;
+      const blocksJson = JSON.stringify(d.blocks, null, 2);
       messages.splice(1, 0, new SystemMessage(
         `ACTIVE DOCUMENT DRAFT (v${d.version}, draftId="${d.draftId}"):\n` +
         `Title: ${d.title}\n` +
         `Type: ${d.documentType}\n` +
-        (d.metadata?.language ? `Language: ${d.metadata.language}\n` : '') +
-        `\n--- CONTENT ---\n${d.content}\n--- END ---\n\n` +
+        `\n--- BLOCKS (structured IR) ---\n${blocksJson}\n--- END ---\n\n` +
         `When the user asks for changes to this document, call draft_document with the ` +
-        `updated full content and the same draftId "${d.draftId}". ` +
+        `updated blocks array and the same draftId "${d.draftId}". ` +
         `If the user's message is unrelated to this draft, answer normally without mentioning it.`,
       ));
     }

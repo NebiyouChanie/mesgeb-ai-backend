@@ -164,7 +164,7 @@ export class SearchDocumentsTool {
 
     // 1. Embed the query
     const queryVector = await this.embeddingService.embedText(query);
-    this.logger.log(`[SOURCE_TRACE] step1: query embedded (${queryVector.length}-dim vector)`);
+    this.logger.debug(`[SOURCE_TRACE] step1: query embedded (${queryVector.length}-dim vector)`);
 
     // 2. Retrieve from Weaviate
     const configurable = config?.configurable as AgentConfigurable | undefined;
@@ -191,7 +191,7 @@ export class SearchDocumentsTool {
     const filtered = this.applyAdaptiveFilter(rawResults);
 
     if (filtered.length === 0) {
-      this.logger.log(`[SOURCE_TRACE] step3: no chunks above min score — returning empty`);
+      this.logger.debug(`[SOURCE_TRACE] step3: no chunks above min score — returning empty`);
       return { text: '', sources: [] };
     }
 
@@ -207,7 +207,7 @@ export class SearchDocumentsTool {
       highlightText: r.highlightText,
     }));
 
-    this.logger.log(`[SOURCE_TRACE] step4: built ${finalChunks.length} WorkChunk(s)`);
+    this.logger.debug(`[SOURCE_TRACE] step4: built ${finalChunks.length} WorkChunk(s)`);
 
     // 5. Rerank with Cohere if enabled. We pass the WorkChunk through as a
     // RetrievedChunk superset so chunkId / vectorScore travel with each
@@ -337,7 +337,7 @@ export class SearchDocumentsTool {
     this.logger.log(
       `[SOURCE_TRACE] step8: formatted ${finalChunks.length} chunk(s) for LLM (text length=${text.length})`,
     );
-    this.logger.log(`[SOURCE_TRACE] ── searchRaw END ────────────────────────────────────────`);
+    this.logger.debug(`[SOURCE_TRACE] ── searchRaw END ────────────────────────────────────────`);
 
     return { text, sources: registered };
   }

@@ -424,7 +424,7 @@ export class WeaviateService implements OnModuleInit {
   ): Promise<SearchResult[]> {
     if (allowedFileIds.length === 0) return [];
 
-    this.logger.log(
+    this.logger.debug(
       `[SOURCE_TRACE] weaviate.search START — query="${queryText.slice(0, 80)}" topK=${topK} allowedDocs=${allowedFileIds.length} scopedDocId=${docId ?? 'none'}`,
     );
 
@@ -449,7 +449,7 @@ export class WeaviateService implements OnModuleInit {
 
     const childHits = childResult.objects;
 
-    this.logger.log(
+    this.logger.debug(
       `[SOURCE_TRACE] weaviate child search returned ${childHits.length} hit(s)`,
     );
     if (childHits.length > 0) {
@@ -485,7 +485,7 @@ export class WeaviateService implements OnModuleInit {
       .slice(0, topK)
       .map(([id]) => id);
 
-    this.logger.log(
+    this.logger.debug(
       `[SOURCE_TRACE] ${parentScoreMap.size} unique parent(s) from child hits → capped to ${rankedParentIds.length} (topK=${topK})`,
     );
     rankedParentIds.forEach((pid, i) => {
@@ -512,7 +512,7 @@ export class WeaviateService implements OnModuleInit {
       const pid = rankedParentIds[i];
       const obj = parentMap.get(pid);
       if (!obj) {
-        this.logger.log(`[SOURCE_TRACE]   parent[${i}] id=${pid} — fetch returned null, skipping`);
+        this.logger.debug(`[SOURCE_TRACE]   parent[${i}] id=${pid} — fetch returned null, skipping`);
         continue;
       }
 
@@ -536,7 +536,7 @@ export class WeaviateService implements OnModuleInit {
       });
     }
 
-    this.logger.log(
+    this.logger.debug(
       `[SOURCE_TRACE] weaviate.search END — returning ${results.length} parent chunk(s)`,
     );
     results.forEach((r, i) => {

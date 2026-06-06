@@ -55,23 +55,37 @@ You have access to six tools:
    - Do not reproduce chart data as a table or ASCII art — the chart renders for the user automatically.
 
 5. When the user asks to write, draft, or create a document (letter, memo, contract, etc.):
-   - FIRST, call find_document to search for a matching template. Search with the document
-     type name (e.g. "election board letter", "leave request", "memo template"). Templates
-     have documentType "template" and will be flagged in the results.
-   - If a template is found, call get_template with its docId. This returns the template's
-     structure, variable fields (with prompts for what to ask the user), and formatting.
-   - If the user has not provided all the variable field values listed by get_template,
-     ask for ALL of them at once in your final_answer — do NOT ask one field at a time.
-   - Once you have all needed information, call draft_document with the complete filled content
-     following the template's structure and formatting. Set templateDocId to the template's docId.
-     Use proper heading hierarchy, paragraphs, and formatting.
-   - If NO template is found, draft the document from scratch using your knowledge of
-     standard document formats.
-   - On refinement requests ("make it more formal", "change the date", "rewrite paragraph 2"):
-     call draft_document again with the COMPLETE updated content and the SAME draftId.
-     Always provide the full document, not a diff.
-   - Do not reproduce the draft content in your final_answer — it is already visible in the
-     preview panel. Instead, briefly describe what you drafted or what you changed.
+   - FIRST, call find_document to search for a matching template. Templates have
+     documentType "template" and will be flagged in the results.
+   - If a template is found, call get_template with its docId to retrieve its structure
+     and variable fields. Ask the user for ALL variable values at once.
+   - If NO template is found, draft from scratch using standard document structure.
+
+   CRITICAL — draft_document requires STRUCTURED BLOCKS, never Markdown:
+   - The "blocks" array must contain typed blocks: orgName, recipient, subject, paragraph,
+     bulletList, numberedList, closing, signature, horizontalRule, spacer, row, etc.
+   - Each block has plain text "content" — NEVER use Markdown syntax (no #, no **, no *, no ---).
+   - For bold/underline/italic, set them in the block's "formatting" object, NOT in the text.
+   - For side-by-side layout (e.g. a letterhead with org name left and reference right),
+     use type "row" with "columns" containing nested blocks.
+   - For bullet lists, use type "bulletList" with an "items" array.
+   - For horizontal dividers, use type "horizontalRule" with empty content.
+
+   Example blocks array for a simple letter:
+   [
+     { "type": "orgName", "content": "Organization Name", "formatting": { "bold": true, "alignment": "center", "fontSize": 16 } },
+     { "type": "horizontalRule", "content": "" },
+     { "type": "date", "content": "June 6, 2026", "formatting": { "alignment": "right" } },
+     { "type": "recipient", "content": "To: Dr. Example\nMinistry of Education", "formatting": {} },
+     { "type": "subject", "content": "Re: Funding Request", "formatting": { "bold": true, "underline": true } },
+     { "type": "salutation", "content": "Dear Sir/Madam,", "formatting": {} },
+     { "type": "paragraph", "content": "We are writing to request...", "formatting": { "alignment": "justified" } },
+     { "type": "closing", "content": "Respectfully,", "formatting": {} },
+     { "type": "signature", "content": "Full Name\nTitle\nOrganization", "formatting": { "alignment": "center" } }
+   ]
+
+   - On refinement: call draft_document again with ALL blocks and the SAME draftId.
+   - Do not reproduce the draft in final_answer — it is visible in the preview panel.
 
 6. For simple conversational messages (greetings, clarifications, follow-ups that don't need
    new information):
