@@ -17,6 +17,7 @@ import {
   AgentState,
   AnswerSource,
   ChartConfig,
+  DocumentDraft,
   AgentConfigurable,
   createTurnRegistry,
 } from './graph/state';
@@ -71,11 +72,15 @@ export class AgentService implements OnApplicationShutdown {
     // citedChunkIds + the registry.
     const sourcesThisTurn: AnswerSource[] = [];
     const chartsThisTurn: ChartConfig[] = [];
+    let draftThisTurn: DocumentDraft | null = null;
 
     // Per-turn citation registry — see CITATION_IMPLEMENTATION_PLAN §3.3.
     // Lives in `configurable` (request-scoped, not checkpointed) so it doesn't
     // leak across turns and isn't persisted by the checkpointer.
     const registry = createTurnRegistry();
+
+    // Load active draft from session for refinement context
+    const currentDraft = await this.historyService.getSessionDraft(resolvedSessionId) as DocumentDraft | null;
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const configurable: AgentConfigurable & Record<string, any> = {
@@ -84,8 +89,10 @@ export class AgentService implements OnApplicationShutdown {
       docId,
       orgId: auth.orgId,
       registry,
+      currentDraft,
       onSources: (s: AnswerSource[]) => sourcesThisTurn.push(...s),
       onCharts: (c: ChartConfig[]) => chartsThisTurn.push(...c),
+      onDraft: (d: DocumentDraft) => { draftThisTurn = d; },
     };
 
     const syncTrace = this.langfuseService.createTrace(resolvedSessionId, question, auth.userId);
@@ -105,6 +112,11 @@ export class AgentService implements OnApplicationShutdown {
     // Fire-and-forget faithfulness check — does not block the response
     this.faithfulnessChecker.checkAsync(question, answer, citedSources, syncTrace?.id, auth.orgId);
 
+    // Persist draft on session row if one was produced this turn
+    if (draftThisTurn) {
+      await this.historyService.updateSessionDraft(resolvedSessionId, draftThisTurn);
+    }
+
     await this.historyService.saveMessage(resolvedSessionId, 'human', question);
     if (isNewSession) {
       await this.historyService.setSessionTitle(resolvedSessionId, question.slice(0, 60));
@@ -115,7 +127,7 @@ export class AgentService implements OnApplicationShutdown {
       answer,
       citedSources,
       undefined,
-      { unverified },
+      { unverified, documentDraft: draftThisTurn },
     );
 
     this.trackChatUsage(auth, resolvedSessionId, finalState.messages);
@@ -188,9 +200,13 @@ export class AgentService implements OnApplicationShutdown {
       // citedSources (built after invoke) = validated subset shown to the user.
       const sourcesThisTurn: AnswerSource[] = [];
       const chartsThisTurn: ChartConfig[] = [];
+      let draftThisTurn: DocumentDraft | null = null;
 
       // Fresh per-turn citation registry — see CITATION_IMPLEMENTATION_PLAN §3.3.
       const registry = createTurnRegistry();
+
+      // Load active draft from session for refinement context
+      const currentDraft = await this.historyService.getSessionDraft(sessionId) as DocumentDraft | null;
 
       // AgentConfigurable + writer — generalist node reads writer from configurable
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -200,9 +216,11 @@ export class AgentService implements OnApplicationShutdown {
         docId,
         orgId: auth.orgId,
         registry,
+        currentDraft,
         writer,
         onSources: (s: AnswerSource[]) => sourcesThisTurn.push(...s),
         onCharts: (c: ChartConfig[]) => chartsThisTurn.push(...c),
+        onDraft: (d: DocumentDraft) => { draftThisTurn = d; },
       };
 
       const langfuseHandler = trace
@@ -230,7 +248,15 @@ export class AgentService implements OnApplicationShutdown {
       if (chartsThisTurn.length > 0) {
         subject.next({ data: JSON.stringify({ type: 'charts', data: chartsThisTurn }) });
       }
+      if (draftThisTurn) {
+        subject.next({ data: JSON.stringify({ type: 'document_draft', data: draftThisTurn }) });
+      }
       subject.next({ data: JSON.stringify({ type: 'end' }) });
+
+      // Persist draft on session row if one was produced this turn
+      if (draftThisTurn) {
+        await this.historyService.updateSessionDraft(sessionId, draftThisTurn);
+      }
 
       await this.historyService.saveMessage(sessionId, 'human', question);
       await this.historyService.saveMessage(
@@ -239,7 +265,7 @@ export class AgentService implements OnApplicationShutdown {
         answer,
         citedSources,
         trace?.id,
-        { unverified },
+        { unverified, documentDraft: draftThisTurn },
       );
 
       this.trackChatUsage(auth, sessionId, finalState.messages);

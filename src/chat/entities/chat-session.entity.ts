@@ -21,6 +21,9 @@ export class ChatSessionEntity {
   @Column({ default: 0 })
   summarizedUpToCount: number;
 
+  @Column('json', { nullable: true })
+  currentDraft: object | null;
+
   @CreateDateColumn()
   createdAt: Date;
 }

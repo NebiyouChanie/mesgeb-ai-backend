@@ -9,14 +9,18 @@ import { GenerateReportTool } from './graph/tools/generate-report.tool';
 import { FindDocumentTool } from './graph/tools/find-document.tool';
 import { PlotChartTool } from './graph/tools/plot-chart.tool';
 import { FinalAnswerTool } from './graph/tools/final-answer.tool';
+import { DraftDocumentTool } from './graph/tools/draft-document.tool';
+import { GetTemplateTool } from './graph/tools/get-template.tool';
+import { DocumentExportService } from './document-export.service';
 import { SharedModule } from '../shared/shared.module';
 import { VectorstoreModule } from '../vectorstore/vectorstore.module';
 import { DocumentsModule } from '../documents/documents.module';
 import { ChatModule } from '../chat/chat.module';
 import { OrganizationsModule } from '../organizations/organizations.module';
+import { TemplatesModule } from '../templates/templates.module';
 import { UsageLimitGuard } from '../auth/usage-limit.guard';
 @Module({
-  imports: [SharedModule, VectorstoreModule, DocumentsModule, ChatModule, OrganizationsModule],
+  imports: [SharedModule, VectorstoreModule, DocumentsModule, ChatModule, OrganizationsModule, TemplatesModule],
   controllers: [AgentController],
   providers: [
     AgentService,
@@ -27,7 +31,10 @@ import { UsageLimitGuard } from '../auth/usage-limit.guard';
     GenerateReportTool,
     FindDocumentTool,
     PlotChartTool,
+    DraftDocumentTool,
+    GetTemplateTool,
     FinalAnswerTool,
+    DocumentExportService,
     UsageLimitGuard,
   ],
   exports: [AgentService],

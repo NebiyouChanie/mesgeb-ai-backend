@@ -23,7 +23,15 @@ import {
   FinalAnswerTool,
   FinalAnswerInput,
 } from '../tools/final-answer.tool';
-import { AgentState, AnswerSource, ChartConfig } from '../state';
+import {
+  DraftDocumentTool,
+  DraftDocumentInput,
+} from '../tools/draft-document.tool';
+import {
+  GetTemplateTool,
+  GetTemplateInput,
+} from '../tools/get-template.tool';
+import { AgentState, AnswerSource, ChartConfig, DocumentDraft } from '../state';
 
 /**
  * Internal shape of a single dispatched tool result. Most tools return a
@@ -35,6 +43,7 @@ interface DispatchResult {
   toolMessage: ToolMessage;
   sources: AnswerSource[];
   charts?: ChartConfig[];
+  draft?: DocumentDraft;
   /** Set only when this tool call was final_answer. */
   isFinal?: boolean;
   finalAnswer?: string;
@@ -52,6 +61,8 @@ export class ToolExecutionNode {
     private readonly findDocumentTool: FindDocumentTool,
     private readonly plotChartTool: PlotChartTool,
     private readonly finalAnswerTool: FinalAnswerTool,
+    private readonly draftDocumentTool: DraftDocumentTool,
+    private readonly getTemplateTool: GetTemplateTool,
   ) {}
 
   /**
@@ -92,6 +103,7 @@ export class ToolExecutionNode {
     const toolMessages: ToolMessage[] = [];
     const sources: AnswerSource[] = [];
     const charts: ChartConfig[] = [];
+    let documentDraft: DocumentDraft | null = null;
 
     // final_answer is a terminal call. We collect its outcome here and lift
     // the relevant fields onto the returned partial state so the router can
@@ -110,6 +122,7 @@ export class ToolExecutionNode {
         toolMessages.push(r.toolMessage);
         sources.push(...r.sources);
         charts.push(...(r.charts ?? []));
+        if (r.draft) documentDraft = r.draft;
 
         if (r.isFinal) {
           // If the LLM somehow calls final_answer twice in one response, the
@@ -135,6 +148,8 @@ export class ToolExecutionNode {
 
     this.logger.debug(
       `Tool execution done: ${toolMessages.length} result(s), ${sources.length} source(s), ${charts.length} chart(s)${
+        documentDraft ? `, draft="${documentDraft.title}" v${documentDraft.version}` : ''
+      }${
         answerComplete ? `, final_answer=true, cited=${citedChunkIds?.length ?? 0}, unverified=${unverified}` : ''
       }`,
     );
@@ -144,13 +159,16 @@ export class ToolExecutionNode {
     // user-facing source chips are built later from validated citedChunkIds.
     const onSources = config?.configurable?.onSources as ((s: AnswerSource[]) => void) | undefined;
     const onCharts = config?.configurable?.onCharts as ((c: ChartConfig[]) => void) | undefined;
+    const onDraft = config?.configurable?.onDraft as ((d: DocumentDraft) => void) | undefined;
     if (onSources && sources.length > 0) onSources(sources);
     if (onCharts && charts.length > 0) onCharts(charts);
+    if (onDraft && documentDraft) onDraft(documentDraft);
 
     return {
       messages: toolMessages,
       sources,
       charts,
+      ...(documentDraft && { documentDraft }),
       ...(answerComplete && {
         finalAnswer,
         citedChunkIds,
@@ -211,6 +229,28 @@ export class ToolExecutionNode {
         );
       }
 
+      case 'draft_document': {
+        const r = await this.draftDocumentTool.handle(
+          args as DraftDocumentInput,
+          toolCallId,
+          config ?? {},
+        );
+        return {
+          toolMessage: r.toolMessage,
+          sources: [],
+          charts: [],
+          draft: r.draft,
+        };
+      }
+
+      case 'get_template': {
+        return this.getTemplateTool.handle(
+          args as GetTemplateInput,
+          toolCallId,
+          config ?? {},
+        );
+      }
+
       case 'final_answer': {
         const r = this.finalAnswerTool.handle(
           args as FinalAnswerInput,
@@ -233,7 +273,7 @@ export class ToolExecutionNode {
         return {
           toolMessage: new ToolMessage({
             tool_call_id: toolCallId,
-            content: `Unknown tool "${name}". Available tools: search_documents, generate_report, find_document, plot_chart, final_answer.`,
+            content: `Unknown tool "${name}". Available tools: search_documents, generate_report, find_document, plot_chart, draft_document, get_template, final_answer.`,
           }),
           sources: [],
           charts: [],

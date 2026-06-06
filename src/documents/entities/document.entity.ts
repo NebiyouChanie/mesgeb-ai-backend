@@ -89,6 +89,9 @@ export class DocumentEntity {
   @Column({ type: 'json', nullable: true })
   suggestedTags: string[] | null;    // LLM-suggested tags — user confirms or edits
 
+  @Column('json', { nullable: true })
+  extractedTemplate: object | null;  // ExtractedTemplate JSON for documentType='template'
+
   @CreateDateColumn()
   createdAt: Date;
 

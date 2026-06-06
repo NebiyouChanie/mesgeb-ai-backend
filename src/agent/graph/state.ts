@@ -53,6 +53,10 @@ export const AgentStateAnnotation = Annotation.Root({
     reducer: (_, y) => y,
     default: () => false,
   }),
+  documentDraft: Annotation<DocumentDraft | null>({
+    reducer: (_, y) => y,
+    default: () => null,
+  }),
 });
 
 export type AgentState = typeof AgentStateAnnotation.State;
@@ -102,6 +106,24 @@ export interface ChartConfig {
   };
 }
 
+export interface DocumentDraftMetadata {
+  language?: 'am' | 'en' | 'am+en';
+  date?: string;
+  recipientName?: string;
+  senderName?: string;
+}
+
+export interface DocumentDraft {
+  draftId: string;
+  documentType: string;
+  title: string;
+  content: string;
+  templateDocId?: string;
+  metadata?: DocumentDraftMetadata;
+  version: number;
+  status: 'draft' | 'approved';
+}
+
 /**
  * It is an in-memory structure for one user question / one graph run that
  * records every document chunk that retrieval tools exposed this turn, keyed by stable chunk id (chunkId):
@@ -125,6 +147,8 @@ export interface AgentConfigurable {
   /** Org ID for Weaviate tenant scoping */
   orgId: string | null;
   registry: TurnRegistry;
+  /** Active document draft from session, injected as context for refinement */
+  currentDraft?: DocumentDraft | null;
 }
 
 

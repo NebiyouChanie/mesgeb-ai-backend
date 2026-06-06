@@ -38,6 +38,7 @@
     "class-transformer": "^0.5.1",
     "class-validator": "^0.15.1",
     "cohere-ai": "^8.0.0",
+    "docx": "^9.7.1",
     "langchain": "^1.2.37",
     "langfuse": "^3.38.20",
     "langfuse-langchain": "^3.38.20",

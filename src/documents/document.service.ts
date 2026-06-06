@@ -361,10 +361,13 @@ export class DocumentService {
 
   /**
    * Refreshes the `Doc_documents` Weaviate row from MySQL (after ingest or metadata changes).
+   * Templates are synced regardless of ingestion status so find_document can discover them.
    */
-  private async syncDocumentWeaviateMetadata(docId: string): Promise<void> {
+  async syncDocumentWeaviateMetadata(docId: string): Promise<void> {
     const doc = await this.docRepo.findOne({ where: { id: docId } });
-    if (!doc || doc.ingestionStatus !== 'ingested') return;
+    if (!doc) return;
+    // Allow templates to be synced even if not fully ingested, so find_document discovers them.
+    if (doc.ingestionStatus !== 'ingested' && doc.documentType !== 'template') return;
 
     const textToEmbed = [doc.docName, doc.description ?? '', (doc.tags ?? []).join(' '), doc.documentType ?? '']
       .join(' ')
@@ -406,8 +409,13 @@ export class DocumentService {
    * Used by the RAG agent to filter Weaviate chunk searches.
    */
   async getAccessibleFileIds(role: string, orgId: string | null): Promise<string[]> {
+    // Include both ingested documents and templates (templates may not be fully
+    // ingested but are synced to Weaviate for find_document discovery).
     const docs = await this.docRepo.find({
-      where: { ingestionStatus: 'ingested', orgId: orgWhere(orgId) },
+      where: [
+        { ingestionStatus: 'ingested', orgId: orgWhere(orgId) },
+        { documentType: 'template', orgId: orgWhere(orgId) },
+      ],
       select: ['weaviateDocId', 'isPublic', 'allowedRoles'],
     });
 

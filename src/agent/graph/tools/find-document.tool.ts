@@ -202,6 +202,9 @@ export class FindDocumentTool {
 
       if (hit['documentType']) {
         lines.push(`   Type: ${hit['documentType']}`);
+        if (hit['documentType'] === 'template') {
+          lines.push(`   ⚡ This document has an extracted template structure — use its docId with draft_document's templateDocId to generate documents based on it.`);
+        }
       }
       if (hit['description']) {
         const desc = String(hit['description']).trim();

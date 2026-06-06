@@ -34,6 +34,7 @@ import { MembershipPlanEntity } from './system-admin/entities/membership-plan.en
 import { UsageEventEntity } from './usage/entities/usage-event.entity';
 import { TenantUsageEntity } from './usage/entities/tenant-usage.entity';
 import { UsageModule } from './usage/usage.module';
+import { TemplatesModule } from './templates/templates.module';
 
 @Module({
   imports: [
@@ -77,6 +78,7 @@ import { UsageModule } from './usage/usage.module';
     OrganizationsModule,
     SystemAdminModule,
     UsageModule,
+    TemplatesModule,
   ],
   controllers: [HealthzController],
   providers: [

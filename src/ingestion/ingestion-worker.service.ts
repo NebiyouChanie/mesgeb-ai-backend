@@ -115,7 +115,7 @@ export class IngestionWorkerService implements OnModuleInit, OnApplicationShutdo
             'You are a document analysis assistant. Given a document excerpt, return a JSON object with:\n' +
             '- "tags": array of 3–5 concise lowercase tags (single words or hyphenated phrases)\n' +
             '- "description": one clear sentence summarising what the document is about\n' +
-            '- "documentType": one of letter|contract|report|invoice|memo|proposal|policy|cv|other\n' +
+            '- "documentType": one of letter|contract|report|invoice|memo|proposal|policy|cv|template|other\n' +
             '- "detectedLanguage": language code(s) of the document text, e.g. "en", "am", "fr", "am+en" for mixed\n\n' +
             'Return ONLY valid JSON. No markdown fences, no explanation.',
           ),
@@ -162,7 +162,7 @@ export class IngestionWorkerService implements OnModuleInit, OnApplicationShutdo
 
         const VALID_TYPES = new Set([
           'letter', 'contract', 'report', 'invoice', 'memo',
-          'proposal', 'policy', 'cv', 'other',
+          'proposal', 'policy', 'cv', 'template', 'other',
         ]);
         const documentType =
           typeof obj.documentType === 'string' && VALID_TYPES.has(obj.documentType.toLowerCase())

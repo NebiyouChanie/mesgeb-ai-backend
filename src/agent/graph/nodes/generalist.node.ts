@@ -13,7 +13,9 @@ import { SearchDocumentsTool } from '../tools/search-documents.tool';
 import { GenerateReportTool } from '../tools/generate-report.tool';
 import { FindDocumentTool } from '../tools/find-document.tool';
 import { PlotChartTool } from '../tools/plot-chart.tool';
-import { AgentState } from '../state';
+import { DraftDocumentTool } from '../tools/draft-document.tool';
+import { GetTemplateTool } from '../tools/get-template.tool';
+import { AgentState, AgentConfigurable } from '../state';
 import { FinalAnswerTool } from '../tools/final-answer.tool';
 
 /**
@@ -133,6 +135,8 @@ export class GeneralistNode {
     private readonly generateReportTool: GenerateReportTool,
     private readonly findDocumentTool: FindDocumentTool,
     private readonly plotChartTool: PlotChartTool,
+    private readonly draftDocumentTool: DraftDocumentTool,
+    private readonly getTemplateTool: GetTemplateTool,
     private readonly finalAnswerTool: FinalAnswerTool,
   ) {}
 
@@ -162,13 +166,34 @@ export class GeneralistNode {
       this.searchDocumentsTool.tool,
       this.generateReportTool.tool,
       this.plotChartTool.tool,
+      this.draftDocumentTool.tool,
+      this.getTemplateTool.tool,
       this.finalAnswerTool.tool,
     ]);
+
+    const configurable = config?.configurable as AgentConfigurable | undefined;
 
     const messages: BaseMessage[] = [
       new SystemMessage(GENERALIST_SYSTEM_PROMPT),
       ...state.messages,
     ];
+
+    // Inject active draft content so the LLM can refine it. Placed after the
+    // system prompt and before conversation messages so the LLM always has the
+    // full draft regardless of history summarization.
+    if (configurable?.currentDraft) {
+      const d = configurable.currentDraft;
+      messages.splice(1, 0, new SystemMessage(
+        `ACTIVE DOCUMENT DRAFT (v${d.version}, draftId="${d.draftId}"):\n` +
+        `Title: ${d.title}\n` +
+        `Type: ${d.documentType}\n` +
+        (d.metadata?.language ? `Language: ${d.metadata.language}\n` : '') +
+        `\n--- CONTENT ---\n${d.content}\n--- END ---\n\n` +
+        `When the user asks for changes to this document, call draft_document with the ` +
+        `updated full content and the same draftId "${d.draftId}". ` +
+        `If the user's message is unrelated to this draft, answer normally without mentioning it.`,
+      ));
+    }
 
     this.logger.debug(
       `Generalist stream start: historyMessages=${state.messages.length}`,

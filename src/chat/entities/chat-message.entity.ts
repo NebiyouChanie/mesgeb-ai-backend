@@ -23,6 +23,9 @@ export class ChatMessageEntity {
   @Column({ default: false })
   unverified: boolean;
 
+  @Column('json', { nullable: true })
+  documentDraft: object | null;
+
   @CreateDateColumn()
   createdAt: Date;
 }
