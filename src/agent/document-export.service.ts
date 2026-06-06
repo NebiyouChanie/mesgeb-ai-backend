@@ -99,7 +99,7 @@ export class DocumentExportService {
    * and produces a DOCX buffer. Used for both template-based and free-form drafts.
    */
   async render(options: RenderOptions): Promise<Buffer> {
-    const { title, logoImage, profile } = options;
+    const { title, structure, logoImage, profile } = options;
     const style = options.style ?? DEFAULT_STYLE;
     const letterheadPos = options.letterheadPosition ?? null;
     const accent = (profile?.brandColor ?? style.brandColor ?? '000000').replace('#', '');
