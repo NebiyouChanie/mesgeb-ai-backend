@@ -13,8 +13,9 @@ import { SearchDocumentsTool } from '../tools/search-documents.tool';
 import { GenerateReportTool } from '../tools/generate-report.tool';
 import { FindDocumentTool } from '../tools/find-document.tool';
 import { PlotChartTool } from '../tools/plot-chart.tool';
-import { DraftDocumentTool } from '../tools/draft-document.tool';
-import { GetTemplateTool } from '../tools/get-template.tool';
+// import { DraftDocumentTool } from '../tools/draft-document.tool';
+import { DraftLetterTool } from '../tools/draft-letter.tool';
+// import { GetTemplateTool } from '../tools/get-template.tool';
 import { AgentState, AgentConfigurable } from '../state';
 import { FinalAnswerTool } from '../tools/final-answer.tool';
 
@@ -135,8 +136,9 @@ export class GeneralistNode {
     private readonly generateReportTool: GenerateReportTool,
     private readonly findDocumentTool: FindDocumentTool,
     private readonly plotChartTool: PlotChartTool,
-    private readonly draftDocumentTool: DraftDocumentTool,
-    private readonly getTemplateTool: GetTemplateTool,
+    // private readonly draftDocumentTool: DraftDocumentTool,
+    private readonly draftLetterTool: DraftLetterTool,
+    // private readonly getTemplateTool: GetTemplateTool,
     private readonly finalAnswerTool: FinalAnswerTool,
   ) {}
 
@@ -166,8 +168,9 @@ export class GeneralistNode {
       this.searchDocumentsTool.tool,
       this.generateReportTool.tool,
       this.plotChartTool.tool,
-      this.draftDocumentTool.tool,
-      this.getTemplateTool.tool,
+      // this.draftDocumentTool.tool,
+      this.draftLetterTool.tool,
+      // this.getTemplateTool.tool,
       this.finalAnswerTool.tool,
     ]);
 

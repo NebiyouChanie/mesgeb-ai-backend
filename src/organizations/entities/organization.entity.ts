@@ -96,6 +96,22 @@ export class OrganizationEntity {
   @Column({ type: 'varchar', length: 40, default: 'logo-left-contacts-right' })
   headerLayout: 'logo-center-contacts-sides' | 'logo-left-contacts-right' | 'logo-left-only';
 
+  /** Max logo width in pixels. null = use default (140px in export, 100px in preview). */
+  @Column({ type: 'int', nullable: true })
+  logoMaxWidth: number | null;
+
+  /** Whether to show the org name (Amharic + English) in the header. */
+  @Column({ default: true })
+  showOrgName: boolean;
+
+  /** Whether to show contact details in the header. */
+  @Column({ default: true })
+  showContacts: boolean;
+
+  /** Calendar preference for date display: 'gc', 'ec', or 'both'. */
+  @Column({ type: 'varchar', length: 10, default: 'ec' })
+  calendarPreference: 'gc' | 'ec' | 'both';
+
   @CreateDateColumn()
   createdAt: Date;
 

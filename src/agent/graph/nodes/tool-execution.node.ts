@@ -23,14 +23,18 @@ import {
   FinalAnswerTool,
   FinalAnswerInput,
 } from '../tools/final-answer.tool';
+// import {
+//   DraftDocumentTool,
+//   DraftDocumentInput,
+// } from '../tools/draft-document.tool';
 import {
-  DraftDocumentTool,
-  DraftDocumentInput,
-} from '../tools/draft-document.tool';
-import {
-  GetTemplateTool,
-  GetTemplateInput,
-} from '../tools/get-template.tool';
+  DraftLetterTool,
+  DraftLetterInput,
+} from '../tools/draft-letter.tool';
+// import {
+//   GetTemplateTool,
+//   GetTemplateInput,
+// } from '../tools/get-template.tool';
 import { AgentState, AnswerSource, ChartConfig, DocumentDraft } from '../state';
 
 /**
@@ -61,8 +65,9 @@ export class ToolExecutionNode {
     private readonly findDocumentTool: FindDocumentTool,
     private readonly plotChartTool: PlotChartTool,
     private readonly finalAnswerTool: FinalAnswerTool,
-    private readonly draftDocumentTool: DraftDocumentTool,
-    private readonly getTemplateTool: GetTemplateTool,
+    // private readonly draftDocumentTool: DraftDocumentTool,
+    private readonly draftLetterTool: DraftLetterTool,
+    // private readonly getTemplateTool: GetTemplateTool,
   ) {}
 
   /**
@@ -229,9 +234,23 @@ export class ToolExecutionNode {
         );
       }
 
-      case 'draft_document': {
-        const r = await this.draftDocumentTool.handle(
-          args as DraftDocumentInput,
+      // case 'draft_document': {
+      //   const r = await this.draftDocumentTool.handle(
+      //     args as DraftDocumentInput,
+      //     toolCallId,
+      //     config ?? {},
+      //   );
+      //   return {
+      //     toolMessage: r.toolMessage,
+      //     sources: [],
+      //     charts: [],
+      //     draft: r.draft,
+      //   };
+      // }
+
+      case 'draft_letter': {
+        const r = await this.draftLetterTool.handle(
+          args as DraftLetterInput,
           toolCallId,
           config ?? {},
         );
@@ -243,13 +262,13 @@ export class ToolExecutionNode {
         };
       }
 
-      case 'get_template': {
-        return this.getTemplateTool.handle(
-          args as GetTemplateInput,
-          toolCallId,
-          config ?? {},
-        );
-      }
+      // case 'get_template': {
+      //   return this.getTemplateTool.handle(
+      //     args as GetTemplateInput,
+      //     toolCallId,
+      //     config ?? {},
+      //   );
+      // }
 
       case 'final_answer': {
         const r = this.finalAnswerTool.handle(
@@ -273,7 +292,7 @@ export class ToolExecutionNode {
         return {
           toolMessage: new ToolMessage({
             tool_call_id: toolCallId,
-            content: `Unknown tool "${name}". Available tools: search_documents, generate_report, find_document, plot_chart, draft_document, get_template, final_answer.`,
+            content: `Unknown tool "${name}". Available tools: search_documents, generate_report, find_document, plot_chart, draft_letter, final_answer.`,
           }),
           sources: [],
           charts: [],

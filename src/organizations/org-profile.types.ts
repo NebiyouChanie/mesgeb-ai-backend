@@ -4,6 +4,9 @@
  */
 export interface OrganizationProfile {
   logoImage?: Buffer;
+  logoMaxWidth?: number | null;
+  showOrgName?: boolean;
+  showContacts?: boolean;
   nameAmharic?: string;
   nameEnglish?: string;
   address?: string;
@@ -16,4 +19,5 @@ export interface OrganizationProfile {
   extraFields?: { label: string; value: string }[];
   brandColor?: string;
   headerLayout: 'logo-center-contacts-sides' | 'logo-left-contacts-right' | 'logo-left-only';
+  calendarPreference?: string;
 }

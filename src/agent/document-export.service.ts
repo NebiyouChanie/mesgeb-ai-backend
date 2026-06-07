@@ -139,7 +139,7 @@ export class DocumentExportService {
       const el = filteredStructure[i];
 
       if (el.type === 'row') {
-        children.push(this.renderRow(el, style, letterheadPos?.rowIndex === i ? letterheadPos : null, logoImage));
+        children.push(this.renderRow(el, style, letterheadPos?.rowIndex === i ? letterheadPos : null, profile?.logoImage, profile?.logoMaxWidth));
         // Auto-insert horizontal rule after a row block (header separator)
         children.push(new Paragraph({
           spacing: { before: 60, after: 200 },
@@ -278,6 +278,7 @@ export class DocumentExportService {
     style: TemplateStyle,
     letterheadPos: LetterheadPosition | null,
     logoImage?: Buffer,
+    logoMaxWidth?: number | null,
   ): Table {
     const lineSp = lineSpacingTwips(style.lineSpacing);
 
@@ -286,11 +287,12 @@ export class DocumentExportService {
 
       // Place logo if this is the letterhead column
       if (letterheadPos && letterheadPos.columnIndex === colIdx && logoImage) {
+        const w = logoMaxWidth ?? 120;
         colChildren.push(new Paragraph({
           spacing: { after: 120 },
           children: [new ImageRun({
             data: logoImage,
-            transformation: { width: 120, height: 120 },
+            transformation: { width: w, height: w },
             type: 'png',
           })],
         }));
@@ -354,17 +356,16 @@ export class DocumentExportService {
     return !!(profile.nameAmharic || profile.nameEnglish || profile.logoImage);
   }
 
-  /** Max logo dimensions in pixels (docx ImageRun uses pixels for transformation). */
-  private static readonly LOGO_MAX_W = 140;
-  private static readonly LOGO_MAX_H = 100;
+  /** Default max logo dimensions in pixels. */
+  private static readonly LOGO_DEFAULT_W = 140;
+  private static readonly LOGO_DEFAULT_H = 100;
 
   private logoImageRun(profile: OrganizationProfile): ImageRun | null {
     if (!profile.logoImage) return null;
-    // Preserve aspect ratio within bounding box
-    let w = DocumentExportService.LOGO_MAX_W;
-    let h = DocumentExportService.LOGO_MAX_H;
-    // If sharp metadata is not available, use the bounding box as-is.
-    // The image will be scaled to fit within LOGO_MAX_W x LOGO_MAX_H.
+    // Use custom width if set, otherwise default; height scales proportionally
+    const w = profile.logoMaxWidth ?? DocumentExportService.LOGO_DEFAULT_W;
+    const ratio = DocumentExportService.LOGO_DEFAULT_H / DocumentExportService.LOGO_DEFAULT_W;
+    const h = Math.round(w * ratio);
     return new ImageRun({
       data: profile.logoImage,
       transformation: { width: w, height: h },
@@ -423,11 +424,13 @@ export class DocumentExportService {
   private buildProfileHeader(profile: OrganizationProfile, accent: string): (Paragraph | Table)[] {
     const result: (Paragraph | Table)[] = [];
     const logo = this.logoImageRun(profile);
+    const showName = profile.showOrgName !== false;   // default true
+    const showCont = profile.showContacts !== false;  // default true
 
     switch (profile.headerLayout) {
       case 'logo-center-contacts-sides': {
         // 3-column: contacts left | logo + name center | contacts right
-        const contactLines = this.buildContactLines(profile);
+        const contactLines = showCont ? this.buildContactLines(profile) : [];
         const half = Math.ceil(contactLines.length / 2);
         const leftLines = contactLines.slice(0, half);
         const rightLines = contactLines.slice(half);
@@ -445,7 +448,9 @@ export class DocumentExportService {
         if (logo) {
           centerChildren.push(new Paragraph({ alignment: AlignmentType.CENTER, spacing: { after: 40 }, children: [logo] }));
         }
-        centerChildren.push(...this.orgNameParagraphs(profile, accent, AlignmentType.CENTER));
+        if (showName) {
+          centerChildren.push(...this.orgNameParagraphs(profile, accent, AlignmentType.CENTER));
+        }
 
         const centerCell = new TableCell({
           width: { size: 40, type: WidthType.PERCENTAGE },
@@ -479,10 +484,13 @@ export class DocumentExportService {
         }
         if (leftChildren.length === 0) leftChildren.push(new Paragraph({}));
 
-        const rightChildren: Paragraph[] = [
-          ...this.orgNameParagraphs(profile, accent, AlignmentType.LEFT),
-          ...this.contactParagraphs(profile, AlignmentType.LEFT, 18),
-        ];
+        const rightChildren: Paragraph[] = [];
+        if (showName) {
+          rightChildren.push(...this.orgNameParagraphs(profile, accent, AlignmentType.LEFT));
+        }
+        if (showCont) {
+          rightChildren.push(...this.contactParagraphs(profile, AlignmentType.LEFT, 18));
+        }
         if (rightChildren.length === 0) rightChildren.push(new Paragraph({}));
 
         const hasLogo = !!logo;
@@ -510,34 +518,37 @@ export class DocumentExportService {
       }
 
       case 'logo-left-only': {
-        // 2-column minimal: logo left | name right
+        // 2-column minimal: logo left | name right (or logo only if name hidden)
         const leftChildren: Paragraph[] = [];
         if (logo) {
           leftChildren.push(new Paragraph({ alignment: AlignmentType.LEFT, children: [logo] }));
         }
         if (leftChildren.length === 0) leftChildren.push(new Paragraph({}));
 
-        const rightChildren = this.orgNameParagraphs(profile, accent, AlignmentType.LEFT);
+        const rightChildren = showName
+          ? this.orgNameParagraphs(profile, accent, AlignmentType.LEFT)
+          : [];
         if (rightChildren.length === 0) rightChildren.push(new Paragraph({}));
 
         const hasLogo = !!logo;
+        const showRightCol = showName;
         result.push(new Table({
           width: { size: 100, type: WidthType.PERCENTAGE },
           borders: NO_BORDERS,
           rows: [new TableRow({
             children: [
               ...(hasLogo ? [new TableCell({
-                width: { size: 20, type: WidthType.PERCENTAGE },
+                width: { size: showRightCol ? 20 : 100, type: WidthType.PERCENTAGE },
                 borders: { top: NONE_BORDER, bottom: NONE_BORDER, left: NONE_BORDER, right: NONE_BORDER },
                 verticalAlign: VerticalAlign.CENTER,
                 children: leftChildren,
               })] : []),
-              new TableCell({
+              ...(showRightCol ? [new TableCell({
                 width: { size: hasLogo ? 80 : 100, type: WidthType.PERCENTAGE },
                 borders: { top: NONE_BORDER, bottom: NONE_BORDER, left: NONE_BORDER, right: NONE_BORDER },
                 verticalAlign: VerticalAlign.CENTER,
                 children: rightChildren,
-              }),
+              })] : []),
             ],
           })],
         }));

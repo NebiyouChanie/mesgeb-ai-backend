@@ -96,7 +96,8 @@ export class DraftDocumentTool {
     {
       name: 'draft_document',
       description:
-        'Generate or refine a structured document draft. The draft is rendered in a preview panel. ' +
+        'Generate or refine a structured document draft (memos, contracts, reports, proposals — NOT letters). ' +
+        'For letters, use draft_letter instead. The draft is rendered in a preview panel. ' +
         'You MUST provide structured blocks (NOT Markdown). Each block has a type (orgName, recipient, ' +
         'subject, paragraph, bulletList, closing, signature, horizontalRule, row, etc.) and plain text ' +
         'content. Use type "row" with columns for side-by-side layout (e.g. letterhead). ' +

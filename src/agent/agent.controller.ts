@@ -144,6 +144,9 @@ export class AgentController {
           }
           profile = {
             logoImage,
+            logoMaxWidth: settings.logoMaxWidth ?? undefined,
+            showOrgName: settings.showOrgName,
+            showContacts: settings.showContacts,
             nameAmharic: settings.nameAmharic ?? undefined,
             nameEnglish: settings.nameEnglish ?? undefined,
             address: settings.profileAddress ?? undefined,
@@ -156,6 +159,7 @@ export class AgentController {
             extraFields: settings.profileExtraFields ?? undefined,
             brandColor: settings.profileBrandColor ?? undefined,
             headerLayout: settings.headerLayout as OrganizationProfile['headerLayout'],
+            calendarPreference: settings.calendarPreference,
           };
         }
       } catch { /* no org settings — proceed without profile */ }

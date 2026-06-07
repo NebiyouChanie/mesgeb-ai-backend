@@ -87,6 +87,11 @@ export interface OrgSettingsDto {
   profileExtraFields: { label: string; value: string }[] | null;
   profileBrandColor: string | null;
   headerLayout: string;
+  // Logo display options
+  logoMaxWidth: number | null;
+  showOrgName: boolean;
+  showContacts: boolean;
+  calendarPreference: string;
 }
 
 export interface UpdateOrgSettingsDto {
@@ -108,6 +113,11 @@ export interface UpdateOrgSettingsDto {
   profileExtraFields?: { label: string; value: string }[] | null;
   profileBrandColor?: string | null;
   headerLayout?: 'logo-center-contacts-sides' | 'logo-left-contacts-right' | 'logo-left-only';
+  // Logo display options
+  logoMaxWidth?: number | null;
+  showOrgName?: boolean;
+  showContacts?: boolean;
+  calendarPreference?: 'gc' | 'ec' | 'both';
 }
 
 export interface OrgUsageDto {
@@ -350,6 +360,10 @@ export class OrgAdminService {
       profileExtraFields: org.profileExtraFields,
       profileBrandColor: org.profileBrandColor,
       headerLayout: org.headerLayout,
+      logoMaxWidth: org.logoMaxWidth,
+      showOrgName: org.showOrgName,
+      showContacts: org.showContacts,
+      calendarPreference: org.calendarPreference,
     };
   }
 
@@ -374,6 +388,10 @@ export class OrgAdminService {
     if (patch.profileExtraFields !== undefined) org.profileExtraFields = patch.profileExtraFields;
     if (patch.profileBrandColor !== undefined) org.profileBrandColor = patch.profileBrandColor;
     if (patch.headerLayout !== undefined) org.headerLayout = patch.headerLayout;
+    if (patch.logoMaxWidth !== undefined) org.logoMaxWidth = patch.logoMaxWidth;
+    if (patch.showOrgName !== undefined) org.showOrgName = patch.showOrgName;
+    if (patch.showContacts !== undefined) org.showContacts = patch.showContacts;
+    if (patch.calendarPreference !== undefined) org.calendarPreference = patch.calendarPreference;
 
     const saved = await this.orgRepo.save(org);
     this.logger.log(`Updated settings for org ${orgId}`);
