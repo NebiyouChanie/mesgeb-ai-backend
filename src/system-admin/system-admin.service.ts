@@ -356,23 +356,28 @@ export class SystemAdminService implements OnModuleInit {
     // Sync names from Clerk for orgs whose name still equals clerkOrgId (placeholder)
     await this.syncOrgNames(orgs);
 
-    const results: TenantListItem[] = [];
+    // Fetch all member counts in a single query instead of N+1
+    const memberCounts = await this.memberRepo
+      .createQueryBuilder('m')
+      .select('m.orgId', 'orgId')
+      .addSelect('COUNT(*)', 'count')
+      .groupBy('m.orgId')
+      .getRawMany<{ orgId: string; count: string }>();
+    const memberCountMap = new Map(
+      memberCounts.map((m) => [m.orgId, parseInt(m.count, 10)]),
+    );
 
-    for (const org of orgs) {
-      const memberCount = await this.memberRepo.count({ where: { orgId: org.clerkOrgId } });
-
-      results.push({
-        id: org.id,
-        name: org.name,
-        description: org.description ?? null,
-        clerkOrgId: org.clerkOrgId,
-        isActive: org.isActive,
-        memberCount,
-        planId: org.membershipPlanId,
-        planName: org.membershipPlan?.name ?? null,
-        createdAt: org.createdAt,
-      });
-    }
+    const results: TenantListItem[] = orgs.map((org) => ({
+      id: org.id,
+      name: org.name,
+      description: org.description ?? null,
+      clerkOrgId: org.clerkOrgId,
+      isActive: org.isActive,
+      memberCount: memberCountMap.get(org.clerkOrgId) ?? 0,
+      planId: org.membershipPlanId,
+      planName: org.membershipPlan?.name ?? null,
+      createdAt: org.createdAt,
+    }));
 
     return results;
   }
@@ -746,37 +751,46 @@ export class SystemAdminService implements OnModuleInit {
       return String(v).slice(0, 10);
     };
 
-    // Daily chats from chat_messages (role=human) joined with chat_sessions for orgId
-    const chatsDaily = await this.chatMsgRepo
-      .createQueryBuilder('m')
-      .innerJoin(ChatSessionEntity, 's', 's.id = m.sessionId')
-      .select('DATE(m.createdAt)', 'date')
-      .addSelect('COUNT(*)', 'chats')
-      .addSelect('COUNT(DISTINCT s.orgId)', 'activeTenants')
-      .where('m.role = :role', { role: 'human' })
-      .andWhere('m.createdAt >= :since', { since })
-      .groupBy('DATE(m.createdAt)')
-      .orderBy('date', 'ASC')
-      .getRawMany();
+    // Run all 4 independent queries in parallel
+    const [chatsDaily, tokensDaily, docsDaily, totalActiveTenants] = await Promise.all([
+      this.chatMsgRepo
+        .createQueryBuilder('m')
+        .innerJoin(ChatSessionEntity, 's', 's.id = m.sessionId')
+        .select('DATE(m.createdAt)', 'date')
+        .addSelect('COUNT(*)', 'chats')
+        .addSelect('COUNT(DISTINCT s.orgId)', 'activeTenants')
+        .where('m.role = :role', { role: 'human' })
+        .andWhere('m.createdAt >= :since', { since })
+        .groupBy('DATE(m.createdAt)')
+        .orderBy('date', 'ASC')
+        .getRawMany(),
 
-    // Daily token usage from usage_events
-    const tokensDaily = await this.usageEventRepo
-      .createQueryBuilder('e')
-      .select('DATE(e.createdAt)', 'date')
-      .addSelect('COALESCE(SUM(e.totalTokens), 0)', 'tokens')
-      .where('e.createdAt >= :since', { since })
-      .groupBy('DATE(e.createdAt)')
-      .orderBy('date', 'ASC')
-      .getRawMany();
+      this.usageEventRepo
+        .createQueryBuilder('e')
+        .select('DATE(e.createdAt)', 'date')
+        .addSelect('COALESCE(SUM(e.totalTokens), 0)', 'tokens')
+        .where('e.createdAt >= :since', { since })
+        .groupBy('DATE(e.createdAt)')
+        .orderBy('date', 'ASC')
+        .getRawMany(),
 
-    // Daily documents ingested
-    const docsDaily = await this.docRepo
-      .createQueryBuilder('d')
-      .select('DATE(d.createdAt)', 'date')
-      .addSelect('COUNT(*)', 'count')
-      .where('d.createdAt >= :since', { since })
-      .groupBy('DATE(d.createdAt)')
-      .getRawMany();
+      this.docRepo
+        .createQueryBuilder('d')
+        .select('DATE(d.createdAt)', 'date')
+        .addSelect('COUNT(*)', 'count')
+        .where('d.createdAt >= :since', { since })
+        .groupBy('DATE(d.createdAt)')
+        .getRawMany(),
+
+      this.chatMsgRepo
+        .createQueryBuilder('m')
+        .innerJoin(ChatSessionEntity, 's', 's.id = m.sessionId')
+        .select('COUNT(DISTINCT s.orgId)', 'count')
+        .where('m.role = :role', { role: 'human' })
+        .andWhere('m.createdAt >= :since', { since })
+        .getRawOne()
+        .then((r) => parseInt(r?.count, 10) || 0),
+    ]);
 
     const chatsMap = new Map(
       chatsDaily.map((c) => [toKey(c.date), {
@@ -802,16 +816,6 @@ export class SystemAdminService implements OnModuleInit {
         activeTenants: chatData?.activeTenants ?? 0,
       });
     }
-
-    // Summary: total distinct active tenants from chat_sessions
-    const totalActiveTenants = await this.chatMsgRepo
-      .createQueryBuilder('m')
-      .innerJoin(ChatSessionEntity, 's', 's.id = m.sessionId')
-      .select('COUNT(DISTINCT s.orgId)', 'count')
-      .where('m.role = :role', { role: 'human' })
-      .andWhere('m.createdAt >= :since', { since })
-      .getRawOne()
-      .then((r) => parseInt(r?.count, 10) || 0);
 
     const summary = {
       totalChats: daily.reduce((s, d) => s + d.chats, 0),

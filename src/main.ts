@@ -3,6 +3,7 @@ import { NestExpressApplication } from '@nestjs/platform-express';
 import { ValidationPipe } from '@nestjs/common';
 import { AppModule } from './app.module';
 import { AppConfigService } from './config/config.service';
+import compression from 'compression';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -12,6 +13,9 @@ async function bootstrap() {
   // Enable NestJS shutdown hooks — triggers OnModuleDestroy / OnApplicationShutdown
   // on SIGTERM and SIGINT so services can flush buffers and drain queues.
   app.enableShutdownHooks();
+
+  // Compress all responses (JSON, static assets, etc.)
+  app.use(compression());
 
   app.useGlobalPipes(
     new ValidationPipe({

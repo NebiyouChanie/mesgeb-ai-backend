@@ -62,6 +62,11 @@ import { TemplatesModule } from './templates/templates.module';
         TenantUsageEntity,
       ],
       synchronize: true, // auto-creates tables — fine for MVP, disable in production
+      extra: {
+        connectionLimit: 20,
+        waitForConnections: true,
+        queueLimit: 0,
+      },
     }),
     AuthModule,
     AppConfigModule,
@@ -96,7 +101,7 @@ export class AppModule implements NestModule {
   configure(consumer: MiddlewareConsumer) {
     consumer
       .apply(AuthMiddleware)
-      .exclude('/health', '/status')
+      .exclude('/health', '/status', '/_next/(.*)', '/static/(.*)')
       .forRoutes('*');
   }
 }
