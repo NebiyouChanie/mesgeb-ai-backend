@@ -337,10 +337,13 @@ export class AgentService implements OnApplicationShutdown {
         `Stream complete. Cited sources: ${citedSources.length} (unverified=${unverified}, retrieved=${sourcesThisTurn.length})`,
       );
     } catch (error) {
-      const msg = (error as Error).message ?? 'An unexpected error occurred';
+      this.logger.error(
+        `Generation failed for session ${sessionId}: ${(error as Error).message}`,
+        (error as Error).stack,
+      );
       if (!subject.closed) {
         subject.next({
-          data: JSON.stringify({ type: 'error', message: msg, code: 'server_error' }),
+          data: JSON.stringify({ type: 'error', message: 'An error occurred while generating this response', code: 'server_error' }),
         });
       }
 

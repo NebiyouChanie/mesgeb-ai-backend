@@ -62,10 +62,11 @@ export class AgentController {
   @Sse(':sessionId/stream')
   @Header('Cache-Control', 'no-cache')
   @Header('X-Accel-Buffering', 'no')
-  streamChat(
+  async streamChat(
     @Param('sessionId') sessionId: string,
     @GetAuth() auth: AuthInfo,
-  ): Observable<MessageEvent> {
+  ): Promise<Observable<MessageEvent>> {
+    await this.chatHistoryService.assertSessionOwned(sessionId, auth.userId, auth.orgId);
     return this.agentService.getStream(sessionId, auth.userId);
   }
 

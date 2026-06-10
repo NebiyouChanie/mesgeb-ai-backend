@@ -1,8 +1,9 @@
-import { IsString, IsNotEmpty, IsOptional, IsUUID } from 'class-validator';
+import { IsString, IsNotEmpty, IsOptional, IsUUID, MaxLength } from 'class-validator';
 
 export class ChatRequestDto {
   @IsString()
   @IsNotEmpty()
+  @MaxLength(20_000)
   question: string;
 
   @IsOptional()

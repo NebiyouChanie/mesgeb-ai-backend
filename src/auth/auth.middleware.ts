@@ -8,22 +8,7 @@ export class AuthMiddleware implements NestMiddleware {
   private readonly logger = new Logger(AuthMiddleware.name);
 
   async use(req: Request, _: Response, next: NextFunction): Promise<void> {
-    // For normal requests, we expect `Authorization: Bearer <token>`.
-    // Browsers cannot set custom headers for EventSource, so for the SSE
-    // stream endpoint we also accept a query-string fallback: `?token=<token>`.
-    const headerToken = req.headers.authorization?.split(' ')[1];
-    const queryToken =
-      typeof (req.query as any)?.token === 'string'
-        ? (req.query as any).token
-        : undefined;
-
-    const isSseRequest =
-      req.method === 'GET' &&
-      typeof req.originalUrl === 'string' &&
-      req.originalUrl.includes('/chat/') &&
-      req.originalUrl.includes('/stream');
-
-    const token = headerToken || (isSseRequest ? queryToken : undefined);
+    const token = req.headers.authorization?.split(' ')[1];
 
     if (!token) {
       return next(new UnauthorizedException('No authorization token provided'));
