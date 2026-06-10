@@ -1,5 +1,4 @@
 import {
-  AIMessage,
   AIMessageChunk,
   BaseMessage,
   HumanMessage,
@@ -266,13 +265,7 @@ export class GeneralistNode {
         this.logger.error(
           `Generalist: no response received from stream (historyMessages=${state.messages.length})`,
         );
-        return {
-          messages: [
-            new AIMessage(
-              'I encountered an error: no response received. Please try again.',
-            ),
-          ],
-        };
+        throw new Error('No response received from the language model');
       }
 
       const toolCallCount = merged.tool_calls?.length ?? 0;
@@ -288,15 +281,10 @@ export class GeneralistNode {
         (error as Error).stack,
       );
 
-      // Return an AIMessage with no tool_calls so the router goes to END
-      // rather than retrying indefinitely.
-      return {
-        messages: [
-          new AIMessage(
-            `I encountered an error while processing your request: ${(error as Error).message}. Please try again.`,
-          ),
-        ],
-      };
+      // Re-throw so runGeneration's catch block sends a structured SSE error
+      // event to the client. The frontend will show an error card with retry
+      // and preserve any partial text that was already streamed.
+      throw error;
     }
   }
 

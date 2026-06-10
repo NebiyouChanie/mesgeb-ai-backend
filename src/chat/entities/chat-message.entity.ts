@@ -24,6 +24,9 @@ export class ChatMessageEntity {
   @Column({ default: false })
   unverified: boolean;
 
+  @Column({ default: false })
+  error: boolean;
+
   @Column('json', { nullable: true })
   documentDraft: object | null;
 

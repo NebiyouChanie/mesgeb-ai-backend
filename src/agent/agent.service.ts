@@ -53,7 +53,7 @@ export class AgentService implements OnApplicationShutdown {
   onApplicationShutdown(): void {
     const count = this.streams.size;
     for (const [, subject] of this.streams) {
-      subject.next({ data: JSON.stringify({ type: 'error', message: 'Server shutting down' }) });
+      subject.next({ data: JSON.stringify({ type: 'error', message: 'Server shutting down', code: 'server_error' }) });
       subject.complete();
     }
     this.streams.clear();
@@ -194,17 +194,22 @@ export class AgentService implements OnApplicationShutdown {
     subject: Subject<MessageEvent>,
     trace?: LangfuseTrace,
   ): Promise<void> {
+    // Send heartbeat every 15s so the client can detect connection drops.
+    // Without this, a WiFi disconnect is invisible until the OS TCP timeout
+    // fires (often 2+ minutes).
+    const heartbeat = setInterval(() => {
+      subject.next({ data: JSON.stringify({ type: 'heartbeat' }) });
+    }, 15_000);
+
+    // Hoisted above try so the catch block can read partial streamed text.
+    let streamedAnswer = '';
+
     try {
       subject.next({ data: JSON.stringify({ type: 'start' }) });
 
       const allowedFileIds = await this.documentService.getAccessibleFileIds(auth.role, auth.orgId);
       const historyMessages = await this.summarizer.prepareHistory(sessionId);
 
-      // We accumulate the streamed answer locally as a fallback for legacy
-      // paths where `final_answer` was not called. When `final_answer` IS
-      // called, finalState.finalAnswer is the authoritative answer text and
-      // `streamedAnswer` should equal it.
-      let streamedAnswer = '';
       const writer = (token: string) => {
         streamedAnswer += token;
         subject.next({ data: JSON.stringify({ type: 'delta', content: token }) });
@@ -295,8 +300,26 @@ export class AgentService implements OnApplicationShutdown {
         `Stream complete. Cited sources: ${citedSources.length} (unverified=${unverified}, retrieved=${sourcesThisTurn.length})`,
       );
     } catch (error) {
-      subject.next({ data: JSON.stringify({ type: 'error', message: (error as Error).message }) });
+      const msg = (error as Error).message ?? 'An unexpected error occurred';
+      subject.next({
+        data: JSON.stringify({ type: 'error', message: msg, code: 'server_error' }),
+      });
+
+      // Persist the failed turn so the user sees it when revisiting the session.
+      // The AI message carries whatever partial text was streamed before the error.
+      try {
+        await this.historyService.saveMessage(sessionId, 'human', question);
+        await this.historyService.saveMessage(
+          sessionId, 'ai', streamedAnswer,
+          undefined, undefined, { error: true },
+        );
+      } catch (saveErr) {
+        this.logger.error(
+          `Failed to persist error turn: ${(saveErr as Error).message}`,
+        );
+      }
     } finally {
+      clearInterval(heartbeat);
       subject.complete();
       this.streams.delete(sessionId);
       await this.langfuseService.flush();

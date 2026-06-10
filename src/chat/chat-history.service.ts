@@ -58,7 +58,7 @@ export class ChatHistoryService {
     content: string,
     sources?: object[],
     langfuseTraceId?: string,
-    opts?: { unverified?: boolean; documentDraft?: object | null },
+    opts?: { unverified?: boolean; documentDraft?: object | null; error?: boolean },
   ): Promise<void> {
     await this.messages.save(
       this.messages.create({
@@ -69,6 +69,7 @@ export class ChatHistoryService {
         langfuseTraceId,
         unverified: opts?.unverified ?? false,
         documentDraft: opts?.documentDraft ?? null,
+        error: opts?.error ?? false,
       }),
     );
   }
