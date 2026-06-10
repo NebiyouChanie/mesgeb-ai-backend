@@ -2,6 +2,7 @@ import {
   AIMessage,
   AIMessageChunk,
   BaseMessage,
+  HumanMessage,
   SystemMessage,
 } from '@langchain/core/messages';
 import { RunnableConfig } from '@langchain/core/runnables';
@@ -176,19 +177,56 @@ export class GeneralistNode {
 
     const configurable = config?.configurable as AgentConfigurable | undefined;
 
+    // Filter out any SystemMessage from history — Gemini requires the system
+    // message to be the first (and only) element of its type. The conversation
+    // summarizer may inject a SystemMessage for compressed history, and previous
+    // loop iterations will have accumulated SystemMessages in state.messages.
+    const history = state.messages.filter((m) => !(m instanceof SystemMessage));
+
     const messages: BaseMessage[] = [
       new SystemMessage(GENERALIST_SYSTEM_PROMPT),
-      ...state.messages,
     ];
 
-    // Inject active draft content so the LLM can refine it. Placed after the
-    // system prompt and before conversation messages so the LLM always has the
+    // Inject current date so the LLM is always aware of the real date.
+    // Placed right after the system prompt so it's always visible regardless
+    // of history length or summarization.
+    const today = new Date().toLocaleDateString('en-US', {
+      weekday: 'long', year: 'numeric', month: 'long', day: 'numeric',
+    });
+    messages.push(new HumanMessage(
+      `[SYSTEM CONTEXT]\nCurrent date: ${today}\n\nUse this date when the user asks about the date, when filling dates in documents or letters, or when reasoning about time-sensitive information. You should be aware of today's date.`,
+    ));
+
+    // Inject organization context so the LLM knows which org it's assisting.
+    // Placed right after the system prompt so it's always visible regardless
+    // of history length or summarization.
+    if (configurable?.organizationContext) {
+      const ctx = configurable.organizationContext;
+      const lines: string[] = [
+        'ORGANIZATION CONTEXT (the organization you are assisting):',
+      ];
+      if (ctx.nameAmharic) lines.push(`- Name (Amharic): ${ctx.nameAmharic}`);
+      if (ctx.nameEnglish) lines.push(`- Name (English): ${ctx.nameEnglish}`);
+      if (ctx.description) lines.push(`- Description: ${ctx.description}`);
+      if (ctx.profileAddress) lines.push(`- Address: ${ctx.profileAddress}`);
+      lines.push('');
+      lines.push(
+        'Use this when generating documents (this organization is the sender) ' +
+        'or when the user asks about the organization. ' +
+        'Do not volunteer these facts in unrelated answers. ' +
+        'When introducing yourself, say you are [Org English Name]\'s knowledge assistant, powered by Mezgeb AI.',
+      );
+      messages.push(new HumanMessage(lines.join('\n')));
+    }
+
+    // Inject active draft content so the LLM can refine it. Placed after org
+    // context and before conversation messages so the LLM always has the
     // full draft regardless of history summarization.
     if (configurable?.currentDraft) {
       const d = configurable.currentDraft;
       const blocksJson = JSON.stringify(d.blocks, null, 2);
-      messages.splice(1, 0, new SystemMessage(
-        `ACTIVE DOCUMENT DRAFT (v${d.version}, draftId="${d.draftId}"):\n` +
+      messages.push(new HumanMessage(
+        `[ACTIVE DOCUMENT DRAFT (v${d.version}, draftId="${d.draftId}")]\n` +
         `Title: ${d.title}\n` +
         `Type: ${d.documentType}\n` +
         `\n--- BLOCKS (structured IR) ---\n${blocksJson}\n--- END ---\n\n` +
@@ -197,6 +235,9 @@ export class GeneralistNode {
         `If the user's message is unrelated to this draft, answer normally without mentioning it.`,
       ));
     }
+
+    // Append filtered conversation history after context messages
+    messages.push(...history);
 
     this.logger.debug(
       `Generalist stream start: historyMessages=${state.messages.length}`,

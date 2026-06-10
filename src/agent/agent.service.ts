@@ -2,6 +2,8 @@ import { Injectable, Logger, NotFoundException, OnApplicationShutdown } from '@n
 import { MessageEvent } from '@nestjs/common';
 import { Subject, Observable } from 'rxjs';
 import { AIMessage, HumanMessage, BaseMessage } from '@langchain/core/messages';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
 
 import { AppConfigService } from '../config/config.service';
 import { DocumentService } from '../documents/document.service';
@@ -19,8 +21,10 @@ import {
   ChartConfig,
   DocumentDraft,
   AgentConfigurable,
+  OrganizationContext,
   createTurnRegistry,
 } from './graph/state';
+import { OrganizationEntity } from '../organizations/entities/organization.entity';
 
 export interface ChatResult {
   answer: string;
@@ -42,6 +46,8 @@ export class AgentService implements OnApplicationShutdown {
     private readonly langfuseService: LangfuseService,
     private readonly faithfulnessChecker: FaithfulnessCheckerService,
     private readonly usageTracking: UsageTrackingService,
+    @InjectRepository(OrganizationEntity)
+    private readonly orgRepo: Repository<OrganizationEntity>,
   ) {}
 
   onApplicationShutdown(): void {
@@ -82,6 +88,11 @@ export class AgentService implements OnApplicationShutdown {
     // Load active draft from session for refinement context
     const currentDraft = await this.historyService.getSessionDraft(resolvedSessionId) as DocumentDraft | null;
 
+    // Load org profile for LLM context — tenant-scoped by auth.orgId
+    const organizationContext = auth.orgId
+      ? await this.loadOrganizationContext(auth.orgId)
+      : null;
+
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const configurable: AgentConfigurable & Record<string, any> = {
       thread_id: resolvedSessionId,
@@ -90,6 +101,7 @@ export class AgentService implements OnApplicationShutdown {
       orgId: auth.orgId,
       registry,
       currentDraft,
+      organizationContext,
       onSources: (s: AnswerSource[]) => sourcesThisTurn.push(...s),
       onCharts: (c: ChartConfig[]) => chartsThisTurn.push(...c),
       onDraft: (d: DocumentDraft) => { draftThisTurn = d; },
@@ -107,6 +119,8 @@ export class AgentService implements OnApplicationShutdown {
       finalState,
       registry,
       sourcesThisTurn,
+      undefined,
+      draftThisTurn,
     );
 
     // Fire-and-forget faithfulness check — does not block the response
@@ -208,6 +222,11 @@ export class AgentService implements OnApplicationShutdown {
       // Load active draft from session for refinement context
       const currentDraft = await this.historyService.getSessionDraft(sessionId) as DocumentDraft | null;
 
+      // Load org profile for LLM context — tenant-scoped by auth.orgId
+      const organizationContext = auth.orgId
+        ? await this.loadOrganizationContext(auth.orgId)
+        : null;
+
       // AgentConfigurable + writer — generalist node reads writer from configurable
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const configurable: AgentConfigurable & Record<string, any> = {
@@ -217,6 +236,7 @@ export class AgentService implements OnApplicationShutdown {
         orgId: auth.orgId,
         registry,
         currentDraft,
+        organizationContext,
         writer,
         onSources: (s: AnswerSource[]) => sourcesThisTurn.push(...s),
         onCharts: (c: ChartConfig[]) => chartsThisTurn.push(...c),
@@ -237,6 +257,7 @@ export class AgentService implements OnApplicationShutdown {
         registry,
         sourcesThisTurn,
         streamedAnswer,
+        draftThisTurn,
       );
 
       // Fire-and-forget faithfulness check — does not block the stream
@@ -293,7 +314,9 @@ export class AgentService implements OnApplicationShutdown {
    *
    * 2. `final_answer` was called but every citation was invalid (model
    *    hallucinated all chunk_ids), or the model passed an empty citations
-   *    array: same as above but citedSources is empty and unverified = true.
+   *    array: same as above but citedSources is empty and unverified = true
+   *    UNLESS a document draft was produced this turn (draft responses are
+   *    self-certifying — the answer IS the draft itself).
    *
    * 3. `final_answer` was NOT called (legacy/error path): answer falls back
    *    to the last AIMessage text (or the streamed answer for SSE), and
@@ -307,6 +330,7 @@ export class AgentService implements OnApplicationShutdown {
     registry: ReturnType<typeof createTurnRegistry>,
     retrievedThisTurn: AnswerSource[],
     streamedAnswer?: string,
+    draftThisTurn?: DocumentDraft | null,
   ): { answer: string; citedSources: AnswerSource[]; unverified: boolean } {
     const citedChunkIds = finalState.citedChunkIds ?? [];
 
@@ -340,10 +364,17 @@ export class AgentService implements OnApplicationShutdown {
         : this.extractAnswer(finalState.messages));
 
     // unverified is true when:
-    // - the FinalAnswerTool flagged it (all citations were unknown, or empty), OR
+    // - the FinalAnswerTool flagged it (all citations were unknown, or empty), AND
+    // - no document draft was produced this turn (drafted content is
+    //   self-certifying — the answer IS the generated document).
     // - final_answer was never called at all (citedSources empty + state default).
+    // - documents were actually searched this turn (registry has chunks).
+    // If no documents were searched at all (e.g. "who are you", "hello"),
+    // the model answered from its own knowledge — not unverified.
     // Either way the contract is: no chips on screen unless we can vouch for them.
-    const unverified = (finalState.unverified ?? false) || citedSources.length === 0;
+    const unverified = draftThisTurn
+      ? false
+      : (finalState.unverified ?? false) || (citedSources.length === 0 && registry.order.length > 0);
 
     if (unverified && retrievedThisTurn.length > 0 && citedSources.length === 0) {
       this.logger.warn(
@@ -371,6 +402,40 @@ export class AgentService implements OnApplicationShutdown {
   private extractAnswer(messages: BaseMessage[]): string {
     const lastAI = [...messages].reverse().find((m): m is AIMessage => m instanceof AIMessage);
     return typeof lastAI?.content === 'string' ? lastAI.content : '';
+  }
+
+  /**
+   * Loads the requesting tenant's organization profile for LLM context injection.
+   *
+   * Tenant isolation is guaranteed by the JWT auth layer: `auth.orgId` is the
+   * Clerk org ID from the verified token. We query the DB row by `clerkOrgId`,
+   * which is a unique column. No code path can cross tenant boundaries.
+   */
+  private async loadOrganizationContext(clerkOrgId: string): Promise<OrganizationContext | null> {
+    try {
+      const org = await this.orgRepo.findOne({
+        where: { clerkOrgId },
+        select: {
+          nameAmharic: true,
+          nameEnglish: true,
+          description: true,
+          profileAddress: true,
+        },
+      });
+      if (!org) {
+        this.logger.warn(`Organization not found for clerkOrgId=${clerkOrgId}`);
+        return null;
+      }
+      return {
+        nameAmharic: org.nameAmharic,
+        nameEnglish: org.nameEnglish,
+        description: org.description,
+        profileAddress: org.profileAddress,
+      };
+    } catch (error) {
+      this.logger.error(`Failed to load org context: ${(error as Error).message}`);
+      return null;
+    }
   }
 
   /**

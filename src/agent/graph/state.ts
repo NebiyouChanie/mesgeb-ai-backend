@@ -182,6 +182,19 @@ export interface AgentConfigurable {
   registry: TurnRegistry;
   /** Active document draft from session, injected as context for refinement */
   currentDraft?: DocumentDraft | null;
+  /** Organization profile text fields for LLM context — populated at request start */
+  organizationContext?: OrganizationContext | null;
+}
+
+/**
+ * Lean org profile for LLM injection. Only text fields the model needs for
+ * document generation and tenant-aware answers — no visuals, no storage data.
+ */
+export interface OrganizationContext {
+  nameAmharic: string | null;
+  nameEnglish: string | null;
+  description: string | null;
+  profileAddress: string | null;
 }
 
 
