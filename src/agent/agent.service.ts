@@ -167,6 +167,10 @@ export class AgentService implements OnApplicationShutdown {
       await this.historyService.setSessionTitle(resolvedSessionId, question.slice(0, 60));
     }
 
+    // Persist the human message immediately so it's never lost — even if the
+    // user stops before streaming begins or the generation crashes.
+    await this.historyService.saveMessage(resolvedSessionId, 'human', question);
+
     const subject = new Subject<MessageEvent>();
     this.streams.set(resolvedSessionId, subject);
 
@@ -284,7 +288,6 @@ export class AgentService implements OnApplicationShutdown {
         await this.historyService.updateSessionDraft(sessionId, draftThisTurn);
       }
 
-      await this.historyService.saveMessage(sessionId, 'human', question);
       await this.historyService.saveMessage(
         sessionId,
         'ai',
@@ -308,7 +311,6 @@ export class AgentService implements OnApplicationShutdown {
       // Persist the failed turn so the user sees it when revisiting the session.
       // The AI message carries whatever partial text was streamed before the error.
       try {
-        await this.historyService.saveMessage(sessionId, 'human', question);
         await this.historyService.saveMessage(
           sessionId, 'ai', streamedAnswer,
           undefined, undefined, { error: true },
