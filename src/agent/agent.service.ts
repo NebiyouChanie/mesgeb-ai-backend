@@ -171,13 +171,39 @@ export class AgentService implements OnApplicationShutdown {
     // user stops before streaming begins or the generation crashes.
     await this.historyService.saveMessage(resolvedSessionId, 'human', question);
 
+    // If there's already a running generation for this session (user sent a
+    // new message before the previous one finished), close the old stream so
+    // the old runGeneration's finally block becomes a no-op.
+    const existingSubject = this.streams.get(resolvedSessionId);
+    if (existingSubject && !existingSubject.closed) {
+      existingSubject.next({
+        data: JSON.stringify({ type: 'end' }),
+      });
+      existingSubject.complete();
+    }
+
     const subject = new Subject<MessageEvent>();
     this.streams.set(resolvedSessionId, subject);
 
     const trace = this.langfuseService.createTrace(resolvedSessionId, question, auth.userId);
 
-    // Fire and forget — SSE stream is open while this runs in background
-    this.runGeneration(question, auth, resolvedSessionId, docId, subject, trace);
+    // Fire and forget — SSE stream is open while this runs in background.
+    // .catch() prevents unhandled promise rejections from crashing the process
+    // if an error escapes runGeneration's internal try/catch (e.g. LangGraph
+    // pregel tasks throwing asynchronously).
+    this.runGeneration(question, auth, resolvedSessionId, docId, subject, trace)
+      .catch((err) => {
+        this.logger.error(
+          `Uncaught runGeneration error: ${(err as Error).message}`,
+          (err as Error).stack,
+        );
+        if (!subject.closed) {
+          subject.next({
+            data: JSON.stringify({ type: 'error', message: 'An unexpected error occurred', code: 'server_error' }),
+          });
+          subject.complete();
+        }
+      });
 
     return resolvedSessionId;
   }
@@ -202,21 +228,27 @@ export class AgentService implements OnApplicationShutdown {
     // Without this, a WiFi disconnect is invisible until the OS TCP timeout
     // fires (often 2+ minutes).
     const heartbeat = setInterval(() => {
-      subject.next({ data: JSON.stringify({ type: 'heartbeat' }) });
+      if (!subject.closed) {
+        subject.next({ data: JSON.stringify({ type: 'heartbeat' }) });
+      }
     }, 15_000);
 
     // Hoisted above try so the catch block can read partial streamed text.
     let streamedAnswer = '';
 
     try {
-      subject.next({ data: JSON.stringify({ type: 'start' }) });
+      if (!subject.closed) {
+        subject.next({ data: JSON.stringify({ type: 'start' }) });
+      }
 
       const allowedFileIds = await this.documentService.getAccessibleFileIds(auth.role, auth.orgId);
       const historyMessages = await this.summarizer.prepareHistory(sessionId);
 
       const writer = (token: string) => {
         streamedAnswer += token;
-        subject.next({ data: JSON.stringify({ type: 'delta', content: token }) });
+        if (!subject.closed) {
+          subject.next({ data: JSON.stringify({ type: 'delta', content: token }) });
+        }
       };
 
       // sourcesThisTurn = full retrieval set for the audit log.
@@ -272,16 +304,18 @@ export class AgentService implements OnApplicationShutdown {
       // Fire-and-forget faithfulness check — does not block the stream
       this.faithfulnessChecker.checkAsync(question, answer, citedSources, trace?.id, auth.orgId);
 
-      subject.next({
-        data: JSON.stringify({ type: 'sources', data: citedSources, unverified }),
-      });
-      if (chartsThisTurn.length > 0) {
-        subject.next({ data: JSON.stringify({ type: 'charts', data: chartsThisTurn }) });
+      if (!subject.closed) {
+        subject.next({
+          data: JSON.stringify({ type: 'sources', data: citedSources, unverified }),
+        });
+        if (chartsThisTurn.length > 0) {
+          subject.next({ data: JSON.stringify({ type: 'charts', data: chartsThisTurn }) });
+        }
+        if (draftThisTurn) {
+          subject.next({ data: JSON.stringify({ type: 'document_draft', data: draftThisTurn }) });
+        }
+        subject.next({ data: JSON.stringify({ type: 'end' }) });
       }
-      if (draftThisTurn) {
-        subject.next({ data: JSON.stringify({ type: 'document_draft', data: draftThisTurn }) });
-      }
-      subject.next({ data: JSON.stringify({ type: 'end' }) });
 
       // Persist draft on session row if one was produced this turn
       if (draftThisTurn) {
@@ -304,9 +338,11 @@ export class AgentService implements OnApplicationShutdown {
       );
     } catch (error) {
       const msg = (error as Error).message ?? 'An unexpected error occurred';
-      subject.next({
-        data: JSON.stringify({ type: 'error', message: msg, code: 'server_error' }),
-      });
+      if (!subject.closed) {
+        subject.next({
+          data: JSON.stringify({ type: 'error', message: msg, code: 'server_error' }),
+        });
+      }
 
       // Persist the failed turn so the user sees it when revisiting the session.
       // The AI message carries whatever partial text was streamed before the error.
@@ -322,8 +358,12 @@ export class AgentService implements OnApplicationShutdown {
       }
     } finally {
       clearInterval(heartbeat);
-      subject.complete();
-      this.streams.delete(sessionId);
+      if (!subject.closed) subject.complete();
+      // Only remove from map if this subject is still the current one.
+      // A newer startChat call may have already replaced it.
+      if (this.streams.get(sessionId) === subject) {
+        this.streams.delete(sessionId);
+      }
       await this.langfuseService.flush();
     }
   }
