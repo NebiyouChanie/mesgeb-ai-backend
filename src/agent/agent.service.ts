@@ -317,21 +317,27 @@ export class AgentService implements OnApplicationShutdown {
         subject.next({ data: JSON.stringify({ type: 'end' }) });
       }
 
-      // Persist draft on session row if one was produced this turn
-      if (draftThisTurn) {
-        await this.historyService.updateSessionDraft(sessionId, draftThisTurn);
+      // If the subject was closed (superseded by a newer startChat), skip
+      // persisting — the new generation owns this session now.
+      if (subject.closed) {
+        this.logger.warn(`Generation for session ${sessionId} completed but was superseded — skipping save`);
+      } else {
+        // Persist draft on session row if one was produced this turn
+        if (draftThisTurn) {
+          await this.historyService.updateSessionDraft(sessionId, draftThisTurn);
+        }
+
+        await this.historyService.saveMessage(
+          sessionId,
+          'ai',
+          answer,
+          citedSources,
+          trace?.id,
+          { unverified, documentDraft: draftThisTurn },
+        );
+
+        this.trackChatUsage(auth, sessionId, finalState.messages);
       }
-
-      await this.historyService.saveMessage(
-        sessionId,
-        'ai',
-        answer,
-        citedSources,
-        trace?.id,
-        { unverified, documentDraft: draftThisTurn },
-      );
-
-      this.trackChatUsage(auth, sessionId, finalState.messages);
 
       this.logger.log(
         `Stream complete. Cited sources: ${citedSources.length} (unverified=${unverified}, retrieved=${sourcesThisTurn.length})`,
@@ -347,17 +353,19 @@ export class AgentService implements OnApplicationShutdown {
         });
       }
 
-      // Persist the failed turn so the user sees it when revisiting the session.
-      // The AI message carries whatever partial text was streamed before the error.
-      try {
-        await this.historyService.saveMessage(
-          sessionId, 'ai', streamedAnswer,
-          undefined, undefined, { error: true },
-        );
-      } catch (saveErr) {
-        this.logger.error(
-          `Failed to persist error turn: ${(saveErr as Error).message}`,
-        );
+      // Only persist the error if this generation still owns the session.
+      // If superseded by a newer startChat, skip to avoid interleaving.
+      if (!subject.closed) {
+        try {
+          await this.historyService.saveMessage(
+            sessionId, 'ai', streamedAnswer,
+            undefined, undefined, { error: true },
+          );
+        } catch (saveErr) {
+          this.logger.error(
+            `Failed to persist error turn: ${(saveErr as Error).message}`,
+          );
+        }
       }
     } finally {
       clearInterval(heartbeat);
