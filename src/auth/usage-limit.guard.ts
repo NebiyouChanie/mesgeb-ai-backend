@@ -46,9 +46,9 @@ export class UsageLimitGuard implements CanActivate {
     const limit = org.membershipPlan.monthlyCredits;
     if (limit < 0) return true; // unlimited
 
-    const hasCredits = await this.usageTracking.hasAvailableCredits(clerkOrgId, limit);
+    const reserved = await this.usageTracking.reserveCredit(clerkOrgId, limit);
 
-    if (!hasCredits) {
+    if (!reserved) {
       this.logger.warn(
         `Org ${clerkOrgId} exceeded monthly credit limit (${limit})`,
       );

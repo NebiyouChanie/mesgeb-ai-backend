@@ -177,21 +177,55 @@ export class UsageTrackingService {
   }
 
   /**
-   * Check whether a tenant has remaining credits this month.
-   * Returns true if allowed (under limit or no limit set).
+   * Atomically reserve one credit for the tenant.
+   *
+   * Uses conditional UPDATE so two concurrent requests cannot both
+   * see "1 credit remaining" and both pass — the DB row-level lock
+   * serialises the increments.
+   *
+   * Returns true if a credit was successfully reserved, false if the
+   * monthly limit has been reached.
    */
-  async hasAvailableCredits(orgId: string, monthlyCreditsLimit: number): Promise<boolean> {
+  async reserveCredit(orgId: string, monthlyCreditsLimit: number): Promise<boolean> {
     if (monthlyCreditsLimit < 0) return true; // -1 = unlimited
 
-    const usage = await this.tenantUsageRepo.findOne({ where: { orgId } });
-    if (!usage) return true; // no usage yet
-
-    // Check if period is current month
     const now = new Date();
-    const currentPeriod = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`;
-    if (usage.periodStart !== currentPeriod) return true; // stale period, effectively 0
+    const periodStart = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`;
 
-    return usage.usedCredits < monthlyCreditsLimit;
+    // Step 1: Try atomic UPDATE with limit check in WHERE clause.
+    // If periodStart changed (new month), reset to 1; otherwise increment.
+    // The WHERE ensures we never exceed the cap.
+    const updateResult: { affectedRows: number } = await this.tenantUsageRepo.query(
+      `UPDATE tenant_usage
+       SET usedCredits = IF(periodStart != ?, 1, usedCredits + 1),
+           usedTokens  = IF(periodStart != ?, 0, usedTokens),
+           usedCostUsd = IF(periodStart != ?, 0, usedCostUsd),
+           periodStart = ?
+       WHERE orgId = ? AND (periodStart != ? OR usedCredits < ?)`,
+      [periodStart, periodStart, periodStart, periodStart, orgId, periodStart, monthlyCreditsLimit],
+    );
+
+    const affected = updateResult?.affectedRows ?? updateResult?.[0]?.affectedRows ?? 0;
+
+    if (affected > 0) return true; // credit reserved
+
+    // Step 2: Row may not exist yet (first request ever).
+    // Try INSERT — if duplicate key, the row exists but the limit was hit.
+    try {
+      const uuid = require('crypto').randomUUID();
+      await this.tenantUsageRepo.query(
+        `INSERT INTO tenant_usage (id, orgId, usedCredits, usedTokens, usedCostUsd, periodStart)
+         VALUES (?, ?, 1, 0, 0, ?)`,
+        [uuid, orgId, periodStart],
+      );
+      return true; // new row created with 1 credit
+    } catch (err: any) {
+      // Duplicate key = row exists, UPDATE didn't match → limit reached
+      if (err?.code === 'ER_DUP_ENTRY' || err?.errno === 1062) {
+        return false;
+      }
+      throw err; // unexpected error
+    }
   }
 
   /**

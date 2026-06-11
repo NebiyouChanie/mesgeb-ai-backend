@@ -549,11 +549,13 @@ export class AgentService implements OnApplicationShutdown {
   ): void {
     if (!auth.orgId) return;
     const usage = this.extractTotalUsage(messages);
+    // Credit was already atomically reserved by UsageLimitGuard,
+    // so creditsConsumed is 0 here — we only record token/cost details.
     this.usageTracking.trackUsage({
       orgId: auth.orgId,
       userId: auth.userId,
       eventType: UsageEventType.CHAT,
-      creditsConsumed: 1,
+      creditsConsumed: 0,
       inputTokens: usage.inputTokens || null,
       outputTokens: usage.outputTokens || null,
       totalTokens: usage.totalTokens || null,

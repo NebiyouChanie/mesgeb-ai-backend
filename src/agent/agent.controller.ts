@@ -30,6 +30,7 @@ import type { AuthInfo } from '../auth/auth.types';
 import { RequirePermission } from '../auth/require-permission.decorator';
 import { Permission } from '../auth/permissions';
 import { UsageLimitGuard } from '../auth/usage-limit.guard';
+import { ChatThrottleGuard } from '../auth/chat-throttle.guard';
 
 @RequirePermission(Permission.VIEW)
 @Controller('chat')
@@ -48,7 +49,7 @@ export class AgentController {
 
   // Step 1: Start the chat — saves the message, begins generation in background
   @Post()
-  @UseGuards(UsageLimitGuard)
+  @UseGuards(ChatThrottleGuard, UsageLimitGuard)
   async chat(
     @Body() body: ChatRequestDto,
     @GetAuth() auth: AuthInfo,
