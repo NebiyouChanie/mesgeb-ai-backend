@@ -44,11 +44,15 @@ export class EmbedderService {
       usageSource = usage.source;
 
       this.logger.debug(
-        `Batch ${batchNum} — ${usage.totalTokens.toLocaleString()} tokens [${usage.source}]`,
+        `Batch ${batchNum} — ${usage.totalTokens.toLocaleString()} tokens [${usage.source}], vectors=${vectors.length}, dims=${vectors[0]?.length ?? 0}`,
       );
 
       for (let j = 0; j < batch.length; j++) {
-        results.push({ ...batch[j], vector: vectors[j] });
+        const vec = vectors[j];
+        if (!vec || vec.length === 0) {
+          this.logger.error(`Empty vector for chunk ${j} in batch ${batchNum} — text length=${texts[j].length}`);
+        }
+        results.push({ ...batch[j], vector: vec ?? [] });
       }
     }
 

@@ -82,38 +82,49 @@ export class EmbeddingService {
   /**
    * Convenience: embed a single string and return the vector.
    */
-  async embedText(text: string): Promise<number[]> {
+  async embedText(text: string, maxRetries = 3): Promise<number[]> {
     const modelId = this.config.embeddingModel;
-    const embeddings = this.getDefaultEmbeddings();
 
-    this.logger.debug(
-      `[SOURCE_TRACE] embedText: model=${modelId} inputLen=${text.length} input="${text.slice(0, 80)}"`,
-    );
+    for (let attempt = 1; attempt <= maxRetries; attempt++) {
+      const embeddings = this.getDefaultEmbeddings();
 
-    let vectors: number[][];
-    try {
-      vectors = await embeddings.embedDocuments([text]);
-    } catch (err) {
       this.logger.debug(
-        `[SOURCE_TRACE] embedText: API call threw — model=${modelId} error=${(err as Error).message}`,
-        (err as Error).stack,
+        `[SOURCE_TRACE] embedText: model=${modelId} inputLen=${text.length} attempt=${attempt}/${maxRetries} input="${text.slice(0, 80)}"`,
       );
-      throw err;
+
+      let vectors: number[][];
+      try {
+        vectors = await embeddings.embedDocuments([text]);
+      } catch (err) {
+        this.logger.warn(
+          `embedText attempt ${attempt}/${maxRetries} threw — model=${modelId} error=${(err as Error).message}`,
+        );
+        if (attempt < maxRetries) {
+          await this.sleep(1000 * attempt);
+          continue;
+        }
+        throw err;
+      }
+
+      this.logger.debug(
+        `[SOURCE_TRACE] embedText: API returned ${vectors.length} vector(s), first vector length=${vectors[0]?.length ?? 'undefined'}`,
+      );
+
+      if (vectors[0]?.length) {
+        return vectors[0];
+      }
+
+      this.logger.warn(
+        `embedText attempt ${attempt}/${maxRetries} returned empty vector — model=${modelId} inputLen=${text.length}`,
+      );
+      if (attempt < maxRetries) {
+        await this.sleep(1000 * attempt);
+      }
     }
 
-    this.logger.debug(
-      `[SOURCE_TRACE] embedText: API returned ${vectors.length} vector(s), first vector length=${vectors[0]?.length ?? 'undefined'}`,
+    throw new Error(
+      `Embedding API returned empty vector after ${maxRetries} retries (model=${modelId}, inputLen=${text.length}): "${text.slice(0, 80)}"`,
     );
-
-    if (!vectors[0]?.length) {
-      this.logger.debug(
-        `[SOURCE_TRACE] embedText: empty vector — model=${modelId} vectors=${JSON.stringify(vectors).slice(0, 200)}`,
-      );
-      throw new Error(
-        `Embedding API returned empty vector for input (model=${modelId}, inputLen=${text.length}): "${text.slice(0, 80)}"`,
-      );
-    }
-    return vectors[0];
   }
 
   /**
@@ -155,13 +166,42 @@ export class EmbeddingService {
     }
 
     // Google and Ollama do not expose token usage in the embedding response —
-    // fall back to LangChain + character estimation.
+    // fall back to LangChain + character estimation. Retry on empty vectors.
+    const maxRetries = 3;
+    const totalChars = texts.reduce((sum, t) => sum + t.length, 0);
+
+    for (let attempt = 1; attempt <= maxRetries; attempt++) {
+      const embeddings = this.getDefaultEmbeddings();
+      const vectors = await embeddings.embedDocuments(texts);
+
+      const hasEmpty = vectors.some((v) => !v || v.length === 0);
+      if (!hasEmpty) {
+        return {
+          vectors,
+          usage: { totalTokens: Math.ceil(totalChars / 4), source: 'estimate' },
+        };
+      }
+
+      const emptyCount = vectors.filter((v) => !v || v.length === 0).length;
+      this.logger.warn(
+        `embedTextsWithUsage attempt ${attempt}/${maxRetries}: ${emptyCount}/${vectors.length} empty vectors — retrying`,
+      );
+
+      if (attempt < maxRetries) {
+        await this.sleep(1000 * attempt);
+      }
+    }
+
+    // Last attempt failed — return what we have (embedder.service will log individual empties)
     const embeddings = this.getDefaultEmbeddings();
     const vectors = await embeddings.embedDocuments(texts);
-    const totalChars = texts.reduce((sum, t) => sum + t.length, 0);
     return {
       vectors,
       usage: { totalTokens: Math.ceil(totalChars / 4), source: 'estimate' },
     };
+  }
+
+  private sleep(ms: number): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, ms));
   }
 }
