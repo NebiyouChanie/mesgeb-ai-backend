@@ -1,4 +1,4 @@
-import { IsString, IsNotEmpty, IsOptional, IsUUID, MaxLength } from 'class-validator';
+import { IsString, IsNotEmpty, IsOptional, IsUUID, IsArray, MaxLength } from 'class-validator';
 
 export class ChatRequestDto {
   @IsString()
@@ -13,4 +13,9 @@ export class ChatRequestDto {
   @IsOptional()
   @IsUUID()
   docId?: string;
+
+  @IsOptional()
+  @IsArray()
+  @IsUUID('4', { each: true })
+  fileIds?: string[];
 }

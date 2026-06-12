@@ -20,9 +20,10 @@ import { ChatModule } from '../chat/chat.module';
 import { OrganizationsModule } from '../organizations/organizations.module';
 import { TemplatesModule } from '../templates/templates.module';
 import { FileModule } from '../files/file.module';
+import { IngestionModule } from '../ingestion/ingestion.module';
 import { UsageLimitGuard } from '../auth/usage-limit.guard';
 @Module({
-  imports: [SharedModule, VectorstoreModule, DocumentsModule, ChatModule, OrganizationsModule, TemplatesModule, FileModule],
+  imports: [SharedModule, VectorstoreModule, DocumentsModule, ChatModule, OrganizationsModule, TemplatesModule, FileModule, IngestionModule],
   controllers: [AgentController],
   providers: [
     AgentService,

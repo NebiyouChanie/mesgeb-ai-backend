@@ -92,6 +92,9 @@ export class DocumentEntity {
   @Column('json', { nullable: true })
   extractedTemplate: object | null;  // ExtractedTemplate JSON for documentType='template'
 
+  @Column({ type: 'varchar', default: 'upload' })
+  source: 'upload' | 'chat-attachment';
+
   @CreateDateColumn()
   createdAt: Date;
 

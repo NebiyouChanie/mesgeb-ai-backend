@@ -30,6 +30,9 @@ export class ChatMessageEntity {
   @Column('json', { nullable: true })
   documentDraft: object | null;
 
+  @Column('json', { nullable: true })
+  fileIds: string[] | null;
+
   @CreateDateColumn()
   createdAt: Date;
 }

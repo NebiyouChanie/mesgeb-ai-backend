@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Post,
@@ -10,9 +11,15 @@ import {
   MessageEvent,
   Header,
   ParseIntPipe,
+  UploadedFile,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
 import type { Response } from 'express';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { diskStorage } from 'multer';
+import { tmpdir } from 'os';
+import { v4 as uuidv4 } from 'uuid';
 import { Observable } from 'rxjs';
 import { AgentService } from './agent.service';
 import { DocumentExportService } from './document-export.service';
@@ -32,6 +39,12 @@ import { Permission } from '../auth/permissions';
 import { UsageLimitGuard } from '../auth/usage-limit.guard';
 import { ChatThrottleGuard } from '../auth/chat-throttle.guard';
 
+const ALLOWED_MIME_TYPES = [
+  'image/png', 'image/jpeg', 'image/gif', 'image/webp',
+  'application/pdf',
+];
+const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10 MB
+
 @RequirePermission(Permission.VIEW)
 @Controller('chat')
 export class AgentController {
@@ -47,6 +60,42 @@ export class AgentController {
     private readonly fileService: FileService,
   ) {}
 
+  // Upload a file for use in a chat message (image or PDF)
+  @Post('upload')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      storage: diskStorage({
+        destination: tmpdir(),
+        filename: (_req, _file, cb) => cb(null, `chat-upload-${uuidv4()}`),
+      }),
+      limits: { fileSize: MAX_FILE_SIZE },
+      fileFilter: (_req, file, cb) => {
+        if (ALLOWED_MIME_TYPES.includes(file.mimetype)) {
+          cb(null, true);
+        } else {
+          cb(new BadRequestException(`Unsupported file type: ${file.mimetype}`), false);
+        }
+      },
+    }),
+  )
+  async uploadFile(
+    @UploadedFile() file: Express.Multer.File,
+    @GetAuth() auth: AuthInfo,
+  ) {
+    if (!file) throw new BadRequestException('No file provided');
+    // Multer/busboy reads multipart filenames as latin1, but browsers send them
+    // as UTF-8. Re-decode to get the correct string for non-ASCII names (e.g. Amharic).
+    const originalName = Buffer.from(file.originalname, 'latin1').toString('utf8');
+    const entity = await this.fileService.store(
+      file.path,
+      originalName,
+      file.mimetype,
+      auth.userId,
+      auth.orgId,
+    );
+    return { fileId: entity.id, fileName: entity.originalFileName, mimeType: entity.fileMimeType };
+  }
+
   // Step 1: Start the chat — saves the message, begins generation in background
   @Post()
   @UseGuards(ChatThrottleGuard, UsageLimitGuard)
@@ -54,7 +103,7 @@ export class AgentController {
     @Body() body: ChatRequestDto,
     @GetAuth() auth: AuthInfo,
   ): Promise<{ sessionId: string }> {
-    const sessionId = await this.agentService.startChat(body.question, auth, body.sessionId, body.docId);
+    const sessionId = await this.agentService.startChat(body.question, auth, body.sessionId, body.docId, body.fileIds);
     return { sessionId };
   }
 

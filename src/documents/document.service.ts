@@ -78,6 +78,39 @@ export class DocumentService {
     return this.docRepo.save(doc);
   }
 
+  /**
+   * Create a document record for a chat-attached file that has already been
+   * stored via FileService and ingested via IngestionService.
+   */
+  async createChatAttachment(
+    docId: string,
+    fileId: string,
+    originalFileName: string,
+    auth: AuthInfo,
+    chunkCount: number,
+    chunkingStrategy?: string,
+    embeddingTokensUsed?: number,
+  ): Promise<DocumentEntity> {
+    const doc = this.docRepo.create({
+      id: docId,
+      userId: auth.userId,
+      orgId: auth.orgId,
+      folderId: null,
+      fileId,
+      weaviateDocId: docId,
+      docName: originalFileName,
+      isPublic: false,
+      allowedRoles: [],
+      ingestionStatus: 'ingested',
+      ingestionMethod: 'auto',
+      source: 'chat-attachment',
+      chunkCount,
+      ...(chunkingStrategy != null && { chunkingStrategy }),
+      ...(embeddingTokensUsed != null && { embeddingTokensUsed }),
+    });
+    return this.docRepo.save(doc);
+  }
+
   // ── Worker-facing methods ─────────────────────────────────────────────────
 
   /**
