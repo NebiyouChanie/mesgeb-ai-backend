@@ -1,6 +1,6 @@
 import { Injectable, Logger, NotFoundException, OnApplicationShutdown } from '@nestjs/common';
 import { MessageEvent } from '@nestjs/common';
-import { Subject, Observable } from 'rxjs';
+import { ReplaySubject, Observable } from 'rxjs';
 import { AIMessage, HumanMessage, BaseMessage } from '@langchain/core/messages';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -38,7 +38,7 @@ export interface ChatResult {
 @Injectable()
 export class AgentService implements OnApplicationShutdown {
   private readonly logger = new Logger(AgentService.name);
-  private readonly streams = new Map<string, Subject<MessageEvent>>();
+  private readonly streams = new Map<string, ReplaySubject<MessageEvent>>();
 
   constructor(
     private readonly graphBuilder: AgentGraphBuilder,
@@ -207,7 +207,7 @@ export class AgentService implements OnApplicationShutdown {
       existingSubject.complete();
     }
 
-    const subject = new Subject<MessageEvent>();
+    const subject = new ReplaySubject<MessageEvent>();
     this.streams.set(resolvedSessionId, subject);
 
     const trace = this.langfuseService.createTrace(resolvedSessionId, question, auth.userId);
@@ -246,7 +246,7 @@ export class AgentService implements OnApplicationShutdown {
     auth: AuthInfo,
     sessionId: string,
     docId: string | undefined,
-    subject: Subject<MessageEvent>,
+    subject: ReplaySubject<MessageEvent>,
     trace?: LangfuseTrace,
     fileIds?: string[],
   ): Promise<void> {
@@ -273,9 +273,6 @@ export class AgentService implements OnApplicationShutdown {
       const attachedDocIds: string[] = [];
       const attachedFiles: { docId: string; fileName: string; fullText: string }[] = [];
       if (fileIds?.length) {
-        if (!subject.closed) {
-          subject.next({ data: JSON.stringify({ type: 'status', message: 'Processing attached files…' }) });
-        }
         for (const fileId of fileIds) {
           try {
             const file = await this.fileService.getById(fileId);
@@ -284,11 +281,20 @@ export class AgentService implements OnApplicationShutdown {
               continue;
             }
             const filePath = this.fileService.getStoragePath(fileId);
+
+            // Stream ingestion progress to the client
+            const sendProgress = (progress: number, message: string) => {
+              if (!subject.closed) {
+                subject.next({ data: JSON.stringify({ type: 'status', message, progress }) });
+              }
+            };
+            sendProgress(0, `Processing "${file.originalFileName}"…`);
+
             const result = await this.ingestionService.ingestStoredDocument(
-              fileId, // use fileId as docId for chat attachments
+              fileId,
               filePath,
               file.originalFileName,
-              undefined, // no progress callback
+              sendProgress,
               'auto',
               auth.orgId,
             );
@@ -308,7 +314,7 @@ export class AgentService implements OnApplicationShutdown {
               fileName: file.originalFileName,
               fullText: result.fullCleanedText,
             });
-            allowedFileIds.push(fileId); // grant agent access to the ingested file
+            allowedFileIds.push(fileId);
             this.logger.debug(
               `Chat file ingested: ${file.originalFileName} → ${result.chunkCount} chunks (${result.fullCleanedText.length} chars)`,
             );
@@ -419,6 +425,10 @@ export class AgentService implements OnApplicationShutdown {
         // Multiple large files without a single scoped doc — hint the LLM to search
         const fileNames = attachedFiles.map((f) => `"${f.fileName}"`).join(', ');
         finalQuestion = `${question}\n\n[The user attached: ${fileNames}. Use search_documents to read their content.]`;
+      }
+
+      if (!subject.closed) {
+        subject.next({ data: JSON.stringify({ type: 'status', message: 'Generating response…' }) });
       }
 
       const finalState: AgentState = await this.graphBuilder.getGraph().invoke(

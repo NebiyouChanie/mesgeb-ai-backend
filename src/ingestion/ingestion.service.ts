@@ -148,7 +148,7 @@ export class IngestionService {
         ? this.redistributeCorrection(pages, correctedText)
         : pages;
 
-    report(20, 'Cleaning text');
+    report(20, 'Cleaning text…');
     const cleanedPages = correctedPages
       .map((page) => ({
         pageNumber: page.pageNumber,
@@ -156,16 +156,16 @@ export class IngestionService {
       }))
       .filter((page) => page.content.length > 20);
 
-    report(35, 'Chunking text');
+    report(35, 'Analyzing structure…');
     const { parentChunks, childChunks, strategy, recordCount } = await this.chunker.chunkPages(cleanedPages);
     if (parentChunks.length === 0) {
       throw new Error('No content extracted from document after HITL review. Is the confirmed text empty?');
     }
 
-    report(50, `Embedding ${childChunks.length} child chunks`);
+    report(50, 'Processing file…');
     const { chunks: embeddedChildren, tokensUsed } = await this.embedder.embedChunks(childChunks);
 
-    report(80, `Storing ${parentChunks.length} parent + ${childChunks.length} child chunks`);
+    report(80, 'Reading the file…');
     const ingestedAt = new Date().toISOString();
     // Replace any prior vectors for this doc (e.g. partial writes) so retrieval matches latest text.
     await this.weaviate.deleteByDocId(orgId ?? null, docId);
@@ -179,7 +179,7 @@ export class IngestionService {
       ingestedAt,
     );
 
-    report(100, 'Done');
+    report(100, 'Reading the file…');
     this.logger.log(
       `HITL ingestion complete: ${originalFilename} → ${parentChunks.length} parent, ${childChunks.length} child chunks (${strategy}, ~${tokensUsed} tokens)`,
     );
@@ -220,9 +220,14 @@ export class IngestionService {
     };
 
     this.logger.log(`Starting ingestion: ${originalFilename} (docId: ${docId})`);
-    report(5, 'Extracting text');
+    report(5, 'Processing file…');
     const extractor = await this.extractorFactory.getExtractor(filePath, mimeType, ingestionMethod);
     const rawPages = await extractor.extract(filePath, mimeType);
+
+    const isLargeFile = rawPages.length > 20;
+    const processingMsg = isLargeFile
+      ? `Processing ${rawPages.length} pages — this may take a minute or two`
+      : 'Processing file…';
 
     // Apply Fidel correction for Power Geez shifted PDFs (auto-detected + validated)
     const fullRawText = rawPages.map((p) => p.content).join('\n');
@@ -232,7 +237,7 @@ export class IngestionService {
         ? this.redistributeCorrection(rawPages, correctedText)
         : rawPages;
 
-    report(20, 'Cleaning text');
+    report(20, processingMsg);
     const cleanedPages = extractedPages
       .map((page) => ({
         pageNumber: page.pageNumber,
@@ -240,16 +245,26 @@ export class IngestionService {
       }))
       .filter((page) => page.content.length > 20);
 
-    report(35, 'Chunking text');
+    report(35, processingMsg);
     const { parentChunks, childChunks, strategy, recordCount } = await this.chunker.chunkPages(cleanedPages);
     if (parentChunks.length === 0) {
       throw new Error('No content extracted from document. Is the file empty or unreadable?');
     }
 
-    report(50, `Embedding ${childChunks.length} child chunks`);
-    const { chunks: embeddedChildren, tokensUsed } = await this.embedder.embedChunks(childChunks);
+    report(50, processingMsg);
+    let switchedToReading = false;
+    const { chunks: embeddedChildren, tokensUsed } = await this.embedder.embedChunks(
+      childChunks,
+      50,
+      (done, total) => {
+        if (!switchedToReading && done / total >= 0.6) {
+          switchedToReading = true;
+          report(50 + Math.round((done / total) * 30), 'Reading the file…');
+        }
+      },
+    );
 
-    report(80, `Storing ${parentChunks.length} parent + ${childChunks.length} child chunks`);
+    report(80, 'Reading the file…');
     const ingestedAt = new Date().toISOString();
     await this.weaviate.addParentAndChildChunks(
       orgId ?? null,
@@ -261,7 +276,7 @@ export class IngestionService {
       ingestedAt,
     );
 
-    report(100, 'Done');
+    report(100, 'Reading the file…');
     this.logger.log(
       `Ingestion complete: ${originalFilename} → ${parentChunks.length} parent, ${childChunks.length} child chunks stored (${strategy}, ~${tokensUsed} tokens)`,
     );

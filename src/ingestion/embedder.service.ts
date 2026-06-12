@@ -25,7 +25,11 @@ export class EmbedderService {
    * Logs token usage per batch. For OpenAI models the count is exact (from
    * the API response). For Google/Ollama it is a chars÷4 estimate.
    */
-  async embedChunks(chunks: ChildChunk[], batchSize = 50): Promise<EmbedChunksResult> {
+  async embedChunks(
+    chunks: ChildChunk[],
+    batchSize = 50,
+    onBatchProgress?: (completedBatches: number, totalBatches: number) => void,
+  ): Promise<EmbedChunksResult> {
     const results: EmbeddedChildChunk[] = [];
     const totalBatches = Math.ceil(chunks.length / batchSize);
     let totalTokens = 0;
@@ -54,6 +58,8 @@ export class EmbedderService {
         }
         results.push({ ...batch[j], vector: vec ?? [] });
       }
+
+      onBatchProgress?.(batchNum, totalBatches);
     }
 
     this.logger.log(
