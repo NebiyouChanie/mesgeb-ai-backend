@@ -11,6 +11,9 @@ import { ChatHistoryService } from '../chat/chat-history.service';
 import { ConversationSummarizerService } from '../chat/conversation-summarizer.service';
 import { LangfuseService, LangfuseTrace } from '../shared/langfuse/langfuse.service';
 import { FaithfulnessCheckerService } from '../shared/faithfulness/faithfulness-checker.service';
+import { FileService } from '../files/file.service';
+import { IngestionService, IngestResult } from '../ingestion/ingestion.service';
+import { SearchDocumentsTool } from './graph/tools/search-documents.tool';
 import { UsageTrackingService } from '../usage/usage-tracking.service';
 import { UsageEventType } from '../usage/entities/usage-event.entity';
 import type { AuthInfo } from '../auth/auth.types';
@@ -45,6 +48,9 @@ export class AgentService implements OnApplicationShutdown {
     private readonly summarizer: ConversationSummarizerService,
     private readonly langfuseService: LangfuseService,
     private readonly faithfulnessChecker: FaithfulnessCheckerService,
+    private readonly fileService: FileService,
+    private readonly ingestionService: IngestionService,
+    private readonly searchDocumentsTool: SearchDocumentsTool,
     private readonly usageTracking: UsageTrackingService,
     @InjectRepository(OrganizationEntity)
     private readonly orgRepo: Repository<OrganizationEntity>,
@@ -110,8 +116,25 @@ export class AgentService implements OnApplicationShutdown {
     const syncTrace = this.langfuseService.createTrace(resolvedSessionId, question, auth.userId);
     const langfuseHandler = this.langfuseService.getCallbackHandler(syncTrace, 'agent-run');
 
+    // Auto-search for "chat with document" — eliminate the first LLM round-trip
+    let finalQuestion = question;
+    if (docId) {
+      try {
+        const { text, sources } = await this.searchDocumentsTool.searchRaw(
+          question, docId, allowedFileIds, { configurable } as any,
+        );
+        if (text) {
+          finalQuestion = `${question}\n\n[PRE-FETCHED SEARCH RESULTS]\n${text}\n[END PRE-FETCHED SEARCH RESULTS]\n\nAnswer the user's question using the document content above. Cite sources using [Source N] references. If you need additional information not covered above, you may call search_documents.`;
+          sourcesThisTurn.push(...sources);
+          this.logger.debug(`Auto-search injected ${sources.length} chunk(s) for docId=${docId}`);
+        }
+      } catch (err) {
+        this.logger.warn(`Auto-search failed, LLM will search manually: ${(err as Error).message}`);
+      }
+    }
+
     const finalState: AgentState = await this.graphBuilder.getGraph().invoke(
-      { messages: [...historyMessages, new HumanMessage(question)] },
+      { messages: [...historyMessages, new HumanMessage(finalQuestion)] },
       { configurable, recursionLimit: 25, callbacks: [langfuseHandler] },
     );
 
@@ -159,7 +182,7 @@ export class AgentService implements OnApplicationShutdown {
     };
   }
 
-  async startChat(question: string, auth: AuthInfo, sessionId?: string, docId?: string): Promise<string> {
+  async startChat(question: string, auth: AuthInfo, sessionId?: string, docId?: string, fileIds?: string[]): Promise<string> {
     const resolvedSessionId = await this.historyService.getOrCreateSession(sessionId, auth);
     const isNewSession = (await this.historyService.countMessages(resolvedSessionId)) === 0;
 
@@ -169,7 +192,9 @@ export class AgentService implements OnApplicationShutdown {
 
     // Persist the human message immediately so it's never lost — even if the
     // user stops before streaming begins or the generation crashes.
-    await this.historyService.saveMessage(resolvedSessionId, 'human', question);
+    await this.historyService.saveMessage(resolvedSessionId, 'human', question, undefined, undefined, {
+      fileIds: fileIds?.length ? fileIds : undefined,
+    });
 
     // If there's already a running generation for this session (user sent a
     // new message before the previous one finished), close the old stream so
@@ -191,7 +216,7 @@ export class AgentService implements OnApplicationShutdown {
     // .catch() prevents unhandled promise rejections from crashing the process
     // if an error escapes runGeneration's internal try/catch (e.g. LangGraph
     // pregel tasks throwing asynchronously).
-    this.runGeneration(question, auth, resolvedSessionId, docId, subject, trace)
+    this.runGeneration(question, auth, resolvedSessionId, docId, subject, trace, fileIds)
       .catch((err) => {
         this.logger.error(
           `Uncaught runGeneration error: ${(err as Error).message}`,
@@ -223,6 +248,7 @@ export class AgentService implements OnApplicationShutdown {
     docId: string | undefined,
     subject: Subject<MessageEvent>,
     trace?: LangfuseTrace,
+    fileIds?: string[],
   ): Promise<void> {
     // Send heartbeat every 15s so the client can detect connection drops.
     // Without this, a WiFi disconnect is invisible until the OS TCP timeout
@@ -242,6 +268,56 @@ export class AgentService implements OnApplicationShutdown {
       }
 
       const allowedFileIds = await this.documentService.getAccessibleFileIds(auth.role, auth.orgId);
+
+      // Ingest attached files through the full pipeline so the agent can search them
+      const attachedDocIds: string[] = [];
+      const attachedFiles: { docId: string; fileName: string; fullText: string }[] = [];
+      if (fileIds?.length) {
+        if (!subject.closed) {
+          subject.next({ data: JSON.stringify({ type: 'status', message: 'Processing attached files…' }) });
+        }
+        for (const fileId of fileIds) {
+          try {
+            const file = await this.fileService.getById(fileId);
+            if (!file) {
+              this.logger.warn(`Chat file not found: ${fileId}, skipping`);
+              continue;
+            }
+            const filePath = this.fileService.getStoragePath(fileId);
+            const result = await this.ingestionService.ingestStoredDocument(
+              fileId, // use fileId as docId for chat attachments
+              filePath,
+              file.originalFileName,
+              undefined, // no progress callback
+              'auto',
+              auth.orgId,
+            );
+            // Create a document record so the file is trackable and searchable
+            await this.documentService.createChatAttachment(
+              fileId,
+              file.id,
+              file.originalFileName,
+              auth,
+              result.chunkCount,
+              result.chunkingStrategy,
+              result.embeddingTokensUsed,
+            );
+            attachedDocIds.push(fileId);
+            attachedFiles.push({
+              docId: fileId,
+              fileName: file.originalFileName,
+              fullText: result.fullCleanedText,
+            });
+            allowedFileIds.push(fileId); // grant agent access to the ingested file
+            this.logger.debug(
+              `Chat file ingested: ${file.originalFileName} → ${result.chunkCount} chunks (${result.fullCleanedText.length} chars)`,
+            );
+          } catch (err) {
+            this.logger.error(`Failed to ingest chat file ${fileId}: ${(err as Error).message}`);
+          }
+        }
+      }
+
       const historyMessages = await this.summarizer.prepareHistory(sessionId);
 
       const writer = (token: string) => {
@@ -268,12 +344,24 @@ export class AgentService implements OnApplicationShutdown {
         ? await this.loadOrganizationContext(auth.orgId)
         : null;
 
+      // Resolve the effective docId: explicit param > new attachment > persisted from earlier turn
+      const sessionScopedDocId = await this.historyService.getScopedDocId(sessionId);
+      const effectiveDocId = docId
+        ?? (attachedDocIds.length === 1 ? attachedDocIds[0] : undefined)
+        ?? sessionScopedDocId
+        ?? undefined;
+
+      // Persist scoped docId on the session so follow-up messages also get auto-search
+      if (effectiveDocId && effectiveDocId !== sessionScopedDocId) {
+        await this.historyService.setScopedDocId(sessionId, effectiveDocId);
+      }
+
       // AgentConfigurable + writer — generalist node reads writer from configurable
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const configurable: AgentConfigurable & Record<string, any> = {
         thread_id: sessionId,
         allowedFileIds,
-        docId,
+        docId: effectiveDocId,
         orgId: auth.orgId,
         registry,
         currentDraft,
@@ -288,8 +376,53 @@ export class AgentService implements OnApplicationShutdown {
         ? this.langfuseService.getCallbackHandler(trace, 'agent-run')
         : undefined;
 
+      // ── Pre-fetch context for scoped documents (attachments or "chat with document") ──
+      // This eliminates the first LLM round-trip where it would just call search_documents.
+      // Small files: inject full text directly. Large files: auto-search and inject results.
+      const SMALL_FILE_CHAR_LIMIT = 4000;
+      let prefetchedContext = '';
+      let inlineInjected = false;
+
+      if (attachedFiles.length === 1 && attachedFiles[0].fullText.length <= SMALL_FILE_CHAR_LIMIT) {
+        inlineInjected = true;
+        // Small file — inject full text, no search needed
+        const af = attachedFiles[0];
+        prefetchedContext = `\n\n[DOCUMENT CONTENT — "${af.fileName}"]\n${af.fullText}\n[END DOCUMENT CONTENT]`;
+        this.logger.debug(`Small file inline injection: ${af.fileName} (${af.fullText.length} chars)`);
+      } else if (effectiveDocId) {
+        // Large file or "chat with document" — auto-search before LLM call
+        try {
+          const { text, sources } = await this.searchDocumentsTool.searchRaw(
+            question,
+            effectiveDocId,
+            allowedFileIds,
+            { configurable } as any,
+          );
+          if (text) {
+            prefetchedContext = `\n\n[PRE-FETCHED SEARCH RESULTS]\n${text}\n[END PRE-FETCHED SEARCH RESULTS]`;
+            sourcesThisTurn.push(...sources);
+            this.logger.debug(`Auto-search injected ${sources.length} chunk(s) for docId=${effectiveDocId}`);
+          }
+        } catch (err) {
+          this.logger.warn(`Auto-search failed, LLM will search manually: ${(err as Error).message}`);
+        }
+      }
+
+      let finalQuestion = question;
+      if (inlineInjected && prefetchedContext) {
+        // Small file — full text injected, no source registry exists, so don't ask for citations
+        finalQuestion = `${question}${prefetchedContext}\n\nThe complete document content is provided above. Answer the user's question using it. Do NOT use [Source N] citations — the full document is already included. If you need information from other documents, you may call search_documents.`;
+      } else if (prefetchedContext) {
+        // Large file or "chat with document" — search results with [Source N] refs
+        finalQuestion = `${question}${prefetchedContext}\n\nAnswer the user's question using the document content above. Cite sources using [Source N] references. If you need additional information not covered above, you may call search_documents.`;
+      } else if (attachedDocIds.length > 0) {
+        // Multiple large files without a single scoped doc — hint the LLM to search
+        const fileNames = attachedFiles.map((f) => `"${f.fileName}"`).join(', ');
+        finalQuestion = `${question}\n\n[The user attached: ${fileNames}. Use search_documents to read their content.]`;
+      }
+
       const finalState: AgentState = await this.graphBuilder.getGraph().invoke(
-        { messages: [...historyMessages, new HumanMessage(question)] },
+        { messages: [...historyMessages, new HumanMessage(finalQuestion)] },
         { configurable, recursionLimit: 25, callbacks: langfuseHandler ? [langfuseHandler] : [] },
       );
 
@@ -299,6 +432,7 @@ export class AgentService implements OnApplicationShutdown {
         sourcesThisTurn,
         streamedAnswer,
         draftThisTurn,
+        inlineInjected,
       );
 
       // Fire-and-forget faithfulness check — does not block the stream
@@ -407,6 +541,7 @@ export class AgentService implements OnApplicationShutdown {
     retrievedThisTurn: AnswerSource[],
     streamedAnswer?: string,
     draftThisTurn?: DocumentDraft | null,
+    inlineInjected?: boolean,
   ): { answer: string; citedSources: AnswerSource[]; unverified: boolean } {
     const citedChunkIds = finalState.citedChunkIds ?? [];
 
@@ -448,7 +583,7 @@ export class AgentService implements OnApplicationShutdown {
     // If no documents were searched at all (e.g. "who are you", "hello"),
     // the model answered from its own knowledge — not unverified.
     // Either way the contract is: no chips on screen unless we can vouch for them.
-    const unverified = draftThisTurn
+    const unverified = (draftThisTurn || inlineInjected)
       ? false
       : (finalState.unverified ?? false) || (citedSources.length === 0 && registry.order.length > 0);
 

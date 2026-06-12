@@ -24,6 +24,9 @@ export class ChatSessionEntity {
   @Column('json', { nullable: true })
   currentDraft: object | null;
 
+  @Column({ type: 'varchar', nullable: true })
+  scopedDocId: string | null;
+
   @CreateDateColumn()
   createdAt: Date;
 }

@@ -58,7 +58,7 @@ export class ChatHistoryService {
     content: string,
     sources?: object[],
     langfuseTraceId?: string,
-    opts?: { unverified?: boolean; documentDraft?: object | null; error?: boolean },
+    opts?: { unverified?: boolean; documentDraft?: object | null; error?: boolean; fileIds?: string[] },
   ): Promise<void> {
     await this.messages.save(
       this.messages.create({
@@ -70,6 +70,7 @@ export class ChatHistoryService {
         unverified: opts?.unverified ?? false,
         documentDraft: opts?.documentDraft ?? null,
         error: opts?.error ?? false,
+        fileIds: opts?.fileIds ?? null,
       }),
     );
   }
@@ -84,6 +85,18 @@ export class ChatHistoryService {
       where: { id: sessionId },
     });
     return session?.currentDraft ?? null;
+  }
+
+  async setScopedDocId(sessionId: string, docId: string): Promise<void> {
+    await this.sessions.update({ id: sessionId }, { scopedDocId: docId });
+  }
+
+  async getScopedDocId(sessionId: string): Promise<string | null> {
+    const session = await this.sessions.findOne({
+      select: ['scopedDocId'],
+      where: { id: sessionId },
+    });
+    return session?.scopedDocId ?? null;
   }
 
   async countMessages(sessionId: string): Promise<number> {

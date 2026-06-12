@@ -24,6 +24,8 @@ export interface IngestResult {
   recordCount: number | null;
   /** Total embedding tokens consumed for this document. */
   embeddingTokensUsed: number;
+  /** Full cleaned text (all pages joined). Available for small-file inline injection. */
+  fullCleanedText: string;
 }
 
 @Injectable()
@@ -187,6 +189,8 @@ export class IngestionService {
       .join(' ')
       .slice(0, 2000);
 
+    const fullCleanedText = cleanedPages.map((p) => p.content).join('\n');
+
     return {
       docId,
       filename: originalFilename,
@@ -197,6 +201,7 @@ export class IngestionService {
       chunkingStrategy: strategy,
       recordCount,
       embeddingTokensUsed: tokensUsed,
+      fullCleanedText,
     };
   }
 
@@ -266,6 +271,8 @@ export class IngestionService {
       .join(' ')
       .slice(0, 2000);
 
+    const fullCleanedText = cleanedPages.map((p) => p.content).join('\n');
+
     return {
       docId,
       filename: originalFilename,
@@ -276,6 +283,7 @@ export class IngestionService {
       chunkingStrategy: strategy,
       recordCount,
       embeddingTokensUsed: tokensUsed,
+      fullCleanedText,
     };
   }
 }
