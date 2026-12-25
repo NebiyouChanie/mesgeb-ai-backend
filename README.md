@@ -1,98 +1,184 @@
-<p align="center">
-  <a href="http://nestjs.com/" target="blank"><img src="https://nestjs.com/img/logo-small.svg" width="120" alt="Nest Logo" /></a>
-</p>
+# Mezgeb AI — Backend API
 
-[circleci-image]: https://img.shields.io/circleci/build/github/nestjs/nest/master?token=abc123def456
-[circleci-url]: https://circleci.com/gh/nestjs/nest
+**Mezgeb AI** (መዝገብ AI) is an intelligent legal document knowledge base built for Ethiopian organizations. It uses a Retrieval-Augmented Generation (RAG) pipeline to ingest, understand, and answer questions about legal documents — in both Amharic and English.
 
-  <p align="center">A progressive <a href="http://nodejs.org" target="_blank">Node.js</a> framework for building efficient and scalable server-side applications.</p>
-    <p align="center">
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/v/@nestjs/core.svg" alt="NPM Version" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/l/@nestjs/core.svg" alt="Package License" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/dm/@nestjs/common.svg" alt="NPM Downloads" /></a>
-<a href="https://circleci.com/gh/nestjs/nest" target="_blank"><img src="https://img.shields.io/circleci/build/github/nestjs/nest/master" alt="CircleCI" /></a>
-<a href="https://discord.gg/G7Qnnhy" target="_blank"><img src="https://img.shields.io/badge/discord-online-brightgreen.svg" alt="Discord"/></a>
-<a href="https://opencollective.com/nest#backer" target="_blank"><img src="https://opencollective.com/nest/backers/badge.svg" alt="Backers on Open Collective" /></a>
-<a href="https://opencollective.com/nest#sponsor" target="_blank"><img src="https://opencollective.com/nest/sponsors/badge.svg" alt="Sponsors on Open Collective" /></a>
-  <a href="https://paypal.me/kamilmysliwiec" target="_blank"><img src="https://img.shields.io/badge/Donate-PayPal-ff3f59.svg" alt="Donate us"/></a>
-    <a href="https://opencollective.com/nest#sponsor"  target="_blank"><img src="https://img.shields.io/badge/Support%20us-Open%20Collective-41B883.svg" alt="Support us"></a>
-  <a href="https://twitter.com/nestframework" target="_blank"><img src="https://img.shields.io/twitter/follow/nestframework.svg?style=social&label=Follow" alt="Follow us on Twitter"></a>
-</p>
-  <!--[![Backers on Open Collective](https://opencollective.com/nest/backers/badge.svg)](https://opencollective.com/nest#backer)
-  [![Sponsors on Open Collective](https://opencollective.com/nest/sponsors/badge.svg)](https://opencollective.com/nest#sponsor)-->
+This repository contains the **NestJS backend** that powers the ingestion pipeline, agentic chat, document management, and multi-tenant organization system.
 
-## Description
+---
 
-[Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
+## What is Mezgeb AI?
 
-## Project setup
+Ethiopian legal professionals deal with thousands of documents — court decisions, proclamations, regulations, contracts — often scanned, in Amharic, and poorly digitized. Mezgeb AI aims to make this knowledge searchable and conversational.
 
-```bash
-$ pnpm install
+Users upload documents, the system ingests and indexes them, and then they can ask questions in natural language. The AI retrieves relevant sections, cites its sources with page numbers, and can even generate formatted reports and letters.
+
+---
+
+## Key Functionalities
+
+### RAG Ingestion Pipeline
+- **Multi-format support**: PDF, Word (DOCX), TXT, Markdown, and scanned images (PNG/JPEG)
+- **VLM-based OCR**: Uses Google Gemini Vision for extracting text from scanned documents
+- **Fidel correction**: Normalizes Amharic character variants (e.g., ሀ/ሐ/ኀ) to improve search consistency
+- **Structure-aware chunking**: Detects Ethiopian legal document boundaries — case numbers (`የመ/ቁ`), article headers (`አንቀጽ`) — to split documents at meaningful points instead of arbitrary character counts
+- **Two-level chunking**: Parent chunks (larger, used as LLM context) and child chunks (smaller, vectorized for search), linked together so retrieval is precise but context is rich
+- **Embedding**: Configurable providers — Google, OpenAI, or local Ollama
+
+### Agentic Chat (LangGraph)
+- **Multi-turn conversations** with persistent session history
+- **Tool-based architecture** — the LLM decides when to search, generate reports, create charts, or draft documents
+- **Available tools**:
+  - `search_documents` — hybrid search (BM25 + vector) with child-to-parent retrieval
+  - `generate_report` — multi-section document synthesis
+  - `plot_chart` — data visualization (line, bar, pie charts)
+  - `draft_document` — structured document generation for DOCX export
+  - `draft_letter` — formal letter generation with organization letterhead
+  - `find_document` — metadata-based document lookup
+  - `final_answer` — conclude with inline citations
+- **Streaming SSE** responses for real-time token display
+- **Cohere multilingual reranking** for better Amharic/English mixed-language retrieval
+- **Faithfulness checking** — optional LLM-as-judge to verify answers against retrieved sources
+
+### Document Management
+- Hierarchical folder structure
+- Metadata: tags, description, document type, language, date
+- Ingestion status tracking with progress percentage
+- Soft delete with cleanup
+
+### Multi-Tenancy & Access Control
+- **Clerk authentication** with organization support
+- Role-based permissions (admin, member, viewer)
+- Department-scoped document access
+- Per-tenant Weaviate isolation
+- Usage tracking and credit-based billing
+
+### Human-in-the-Loop (HITL) Review
+- Review queue for documents that need human verification
+- Page-level transcription review and correction
+- Approve or reject ingested content
+
+### Document Export
+- Generate formatted DOCX files from chat-drafted content
+- Organization-branded letterhead (logo, contact info, colors)
+- Support for Ethiopian calendar dates
+
+### Observability
+- **Langfuse** integration for LLM call logging, token tracking, and cost analysis
+- Source tracing logs for debugging the retrieval pipeline
+
+---
+
+## Tech Stack
+
+| Layer | Technology |
+|-------|-----------|
+| Framework | NestJS 11, TypeScript 5.7 |
+| LLM Orchestration | LangChain, LangGraph |
+| LLM Providers | OpenAI, Google Gemini, Anthropic Claude, DeepSeek, Ollama |
+| Vector Store | Weaviate 1.27 (multi-tenant, hybrid search) |
+| Database | MySQL 8.0 via TypeORM |
+| Embeddings | Google, OpenAI, or Ollama (configurable) |
+| Reranking | Cohere multilingual reranker |
+| OCR/Vision | Google Gemini Vision, Unstructured API, Azure Document Intelligence |
+| Auth | Clerk |
+| Observability | Langfuse |
+| Document Processing | pdf-parse, pdf2pic, docx, mammoth, sharp |
+| Testing | Jest, Supertest |
+
+---
+
+## Project Structure
+
+```
+src/
+├── agent/                 # LangGraph agentic chat
+│   ├── graph/             # State machine, nodes, tools
+│   │   └── tools/         # search, report, chart, draft, letter tools
+│   ├── agent.service.ts
+│   └── agent.controller.ts
+├── ingestion/             # RAG ingestion pipeline
+│   ├── ingestion.service.ts
+│   ├── chunker.service.ts        # Structure-aware chunking
+│   ├── embedder.service.ts
+│   └── fidel-correction.service.ts
+├── vectorstore/           # Weaviate integration
+│   └── weaviate.service.ts
+├── chat/                  # Chat sessions, messages, ratings
+├── documents/             # Document CRUD and folder management
+├── files/                 # File storage and retrieval
+├── auth/                  # Clerk middleware, permissions, rate limiting
+├── organizations/         # Multi-tenant org management
+├── shared/                # LLM providers, embeddings, reranker, Langfuse
+├── config/                # Environment validation and runtime config
+├── system-admin/          # System-wide settings and tenant management
+├── hitl/                  # Human-in-the-loop review workflows
+├── query/                 # Search query endpoint
+├── transcription/         # Audio transcription
+├── compliance/            # Compliance/audit features
+├── templates/             # Document template types
+└── usage/                 # Usage tracking and billing
 ```
 
-## Compile and run the project
+---
 
-```bash
-# development
-$ pnpm run start
+## Getting Started
 
-# watch mode
-$ pnpm run start:dev
+### Prerequisites
+- Node.js 18+
+- MySQL 8.0
+- Weaviate instance
+- At least one LLM API key (Google, OpenAI, Anthropic, or DeepSeek)
 
-# production mode
-$ pnpm run start:prod
-```
+### Setup
 
-## Run tests
+1. Clone the repo and install dependencies:
+   ```bash
+   npm install
+   ```
 
-```bash
-# unit tests
-$ pnpm run test
+2. Copy the environment template and configure:
+   ```bash
+   cp .env.example .env
+   ```
 
-# e2e tests
-$ pnpm run test:e2e
+3. Start infrastructure with Docker:
+   ```bash
+   docker-compose up -d
+   ```
+   This starts MySQL, Weaviate, PHPMyAdmin, and a Weaviate visualizer.
 
-# test coverage
-$ pnpm run test:cov
-```
+4. Run the development server:
+   ```bash
+   npm run start:dev
+   ```
 
-## Deployment
+### Key Environment Variables
 
-When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
+| Variable | Description |
+|----------|-------------|
+| `DB_HOST`, `DB_USER`, `DB_PASSWORD`, `DB_NAME` | MySQL connection |
+| `WEAVIATE_HOST`, `WEAVIATE_PORT` | Weaviate connection |
+| `GOOGLE_API_KEY` / `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` | LLM provider keys |
+| `LLM_MODEL` | Model to use (default: `gemma-3-4b`) |
+| `EMBEDDING_MODEL` | Embedding model (default: `gemini-embedding-001`) |
+| `COHERE_API_KEY` | For multilingual reranking (optional) |
+| `CLERK_SECRET_KEY` | Authentication |
+| `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` | Observability (optional) |
 
-If you are looking for a cloud-based platform to deploy your NestJS application, check out [Mau](https://mau.nestjs.com), our official platform for deploying NestJS applications on AWS. Mau makes deployment straightforward and fast, requiring just a few simple steps:
+See `.env.example` for the full list.
 
-```bash
-$ pnpm install -g @nestjs/mau
-$ mau deploy
-```
+---
 
-With Mau, you can deploy your application in just a few clicks, allowing you to focus on building features rather than managing infrastructure.
+## API Endpoints
 
-## Resources
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| `POST` | `/chat` | Start a chat turn |
+| `GET` | `/chat/:sessionId/stream` | SSE stream for responses |
+| `POST` | `/ingest` | Upload and ingest a document |
+| `GET` | `/documents` | List documents |
+| `POST` | `/query` | Execute a search query |
+| `GET` | `/sessions` | List chat sessions |
+| `GET` | `/health` | Health check |
 
-Check out a few resources that may come in handy when working with NestJS:
-
-- Visit the [NestJS Documentation](https://docs.nestjs.com) to learn more about the framework.
-- For questions and support, please visit our [Discord channel](https://discord.gg/G7Qnnhy).
-- To dive deeper and get more hands-on experience, check out our official video [courses](https://courses.nestjs.com/).
-- Deploy your application to AWS with the help of [NestJS Mau](https://mau.nestjs.com) in just a few clicks.
-- Visualize your application graph and interact with the NestJS application in real-time using [NestJS Devtools](https://devtools.nestjs.com).
-- Need help with your project (part-time to full-time)? Check out our official [enterprise support](https://enterprise.nestjs.com).
-- To stay in the loop and get updates, follow us on [X](https://x.com/nestframework) and [LinkedIn](https://linkedin.com/company/nestjs).
-- Looking for a job, or have a job to offer? Check out our official [Jobs board](https://jobs.nestjs.com).
-
-## Support
-
-Nest is an MIT-licensed open source project. It can grow thanks to the sponsors and support by the amazing backers. If you'd like to join them, please [read more here](https://docs.nestjs.com/support).
-
-## Stay in touch
-
-- Author - [Kamil Myśliwiec](https://twitter.com/kammysliwiec)
-- Website - [https://nestjs.com](https://nestjs.com/)
-- Twitter - [@nestframework](https://twitter.com/nestframework)
-
-## License
-
-Nest is [MIT licensed](https://github.com/nestjs/nest/blob/master/LICENSE).
+See the controllers in `src/` for the full API surface.
